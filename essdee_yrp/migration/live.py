@@ -213,6 +213,12 @@ PRESERVE_SOURCE_BLANK_FIELDS = {
 	("FG Item OMS Settings", "api_secret"),
 	("SMS Parameter", "value"),
 	("SMS Settings", "sms_gateway_url"),
+	# Settings a source never configured (no SMS, sticker or knitting use) stay blank, as in MRP.
+	("SMS Settings", "message_parameter"),
+	("SMS Settings", "receiver_parameter"),
+	("Sales Piece Sticker Print", "brand"),
+	("Sales Piece Sticker Print", "print_format"),
+	("IPD Settings", "default_knitting_output_colour"),
 }
 SOURCE_DOCTYPES_BY_TARGET: dict[str, set[str]] = {}
 for _source_doctype, _target_doctype in DOCTYPE_RENAMES.items():
