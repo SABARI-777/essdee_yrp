@@ -80,7 +80,7 @@ class LedgerReader:
 	def deliverables(self, grn):
 		if grn not in self.grn_deliverables:
 			self.grn_deliverables[grn] = frappe.get_all(
-				"SD YRP GRN Deliverable",
+				"YRP GRN Deliverable",
 				filters={"parent": grn, "parenttype": "YRP Goods Received Note"},
 				fields=[
 					"name",

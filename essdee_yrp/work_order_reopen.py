@@ -57,7 +57,7 @@ def _has_unaccounted_close_stock_update(work_order, rows, precision):
 	consumed_rows = frappe.db.sql(
 		"""
 		SELECT d.work_order_deliverable, d.item_variant, d.quantity
-		FROM `tabSD YRP GRN Deliverable` d
+		FROM `tabYRP GRN Deliverable` d
 		INNER JOIN `tabYRP Goods Received Note` g ON g.name = d.parent
 		WHERE d.parenttype = 'YRP Goods Received Note'
 		  AND g.docstatus = 1

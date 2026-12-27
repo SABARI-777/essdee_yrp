@@ -338,7 +338,7 @@ def ensure_yrp_valuation_contract():
 			"paired_stock_ledger_entry",
 			"valuation_adjustment_value",
 		),
-		"SD YRP GRN Deliverable": (
+		"YRP GRN Deliverable": (
 			"goods_received_note_item",
 			"received_item_variant",
 			"material_value",

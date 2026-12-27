@@ -5,6 +5,7 @@ essdee_yrp.patches.rename_ipd_consumption_to_ipd_compacting
 essdee_yrp.patches.prefix_owned_doctypes_and_reports
 
 essdee_yrp.patches.link_stitching_major_value
+essdee_yrp.patches.move_grn_deliverables_to_yrp
 
 [post_model_sync]
 # Patches added in this section will be executed after doctypes are migrated
