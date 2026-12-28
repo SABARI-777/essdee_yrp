@@ -52,6 +52,7 @@ import DateField from "../../../components/common/DateField.vue"
 import LinkField from "../../../components/common/LinkField.vue"
 import LinkMultiSelectField from "../../../components/common/LinkMultiSelectField.vue"
 import { formatDisplayDate } from "../../../utils/dateFormat.js"
+import { planningDashboardStore } from "../dashboard/dashboardStore.js"
 import { withoutEmptySuppliers } from "./supplierChips.js"
 import { againstLabel } from "./timeAndAction.js"
 
@@ -112,6 +113,7 @@ async function create() {
 	try {
 		const chosen = Object.fromEntries(Object.entries(workStations.value).filter(([, value]) => value))
 		const name = await createTimeAndAction(props.against, props.againstId, master.value, startDate.value, chosen, withoutEmptySuppliers(plannedSuppliers.value, preview.value.rows.map((row) => row.action)))
+		planningDashboardStore.invalidate()
 		emit("created", name)
 		emit("update:visible", false)
 	} catch (reason) {

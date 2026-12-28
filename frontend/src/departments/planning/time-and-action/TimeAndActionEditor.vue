@@ -56,6 +56,7 @@ import { computed, ref, watch } from "vue"
 
 import DocumentConfirmationDialog from "../../../components/documents/DocumentConfirmationDialog.vue"
 import { formatDisplayDate } from "../../../utils/dateFormat.js"
+import { planningDashboardStore } from "../dashboard/dashboardStore.js"
 import { getDelay, getImpact, getPendingSummary, getReviseMessage, getSaveMessage } from "./timeAndAction.js"
 import LotDetailDialog from "./LotDetailDialog.vue"
 import PlannedSuppliersDialog from "./PlannedSuppliersDialog.vue"
@@ -129,11 +130,17 @@ async function run(action, success) {
 
 async function commit() {
 	const expected = formatDisplayDate(data.value.end_date, "")
-	if (await run(editor.save, () => `Saved ${props.name}. Expected delivery ${expected}.`)) emit("saved")
+	if (await run(editor.save, () => `Saved ${props.name}. Expected delivery ${expected}.`)) {
+		planningDashboardStore.invalidate()
+		emit("saved")
+	}
 }
 
 async function runComplete() {
-	if (await run(editor.complete, () => `${props.name} completed.`)) emit("completed", props.name)
+	if (await run(editor.complete, () => `${props.name} completed.`)) {
+		planningDashboardStore.invalidate()
+		emit("completed", props.name)
+	}
 }
 
 async function stepsSaved(lines) {
@@ -142,6 +149,7 @@ async function stepsSaved(lines) {
 }
 
 async function reload() {
+	planningDashboardStore.invalidate()
 	await editor.load()
 	emit("saved")
 }
@@ -157,6 +165,7 @@ async function runRevise() {
 	reviseError.value = ""
 	try {
 		await editor.revise(reviseReason.value.trim())
+		planningDashboardStore.invalidate()
 		reviseVisible.value = false
 		toast.add({ severity: "success", summary: "Dates revised. Freeze Dates now match the Rescheduled Dates.", life: 3000 })
 		emit("saved")

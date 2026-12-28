@@ -81,9 +81,9 @@ class TestActualDateRules(TimeAndActionTestCase):
 	def test_actual_dates_reschedule_pending_rows(self):
 		doc = save_actuals(self.name, {"TA-TEST-YARN": "2026-11-10"})
 		knit = next(row for row in doc.details if row.action == "TA-TEST-KNIT")
-		self.assertEqual(getdate(knit.rescheduled_date), getdate("2026-11-13"))
-		self.assertEqual(getdate(knit.date), getdate("2026-11-07"))
-		self.assertEqual(getdate(doc.end_date), getdate("2026-11-14"))
+		self.assertEqual(getdate(knit.rescheduled_date), getdate("2026-11-14"))
+		self.assertEqual(getdate(knit.date), getdate("2026-11-08"))
+		self.assertEqual(getdate(doc.end_date), getdate("2026-11-15"))
 		self.assertLess(doc.delay, 0)
 
 	def test_change_in_middle_with_successor_kept_in_same_save_is_refused(self):
@@ -99,26 +99,64 @@ class TestActualDateRules(TimeAndActionTestCase):
 		self.assertEqual(getdate(doc.details[0].actual_date), getdate("2026-11-05"))
 
 	def test_bulk_entered_chain_reschedules_completed_rows(self):
-		"""All actuals in one save (sheet import): each completed row follows its dependencies' actual dates."""
-		doc = save_actuals(self.name, {"TA-TEST-YARN": "2026-11-06", "TA-TEST-KNIT": "2026-11-10"})
+		"""All actuals in one save (sheet import): each completed row follows the previous row's effective date."""
+		doc = save_actuals(self.name, {"TA-TEST-YARN": "2026-11-06", "TA-TEST-KNIT": "2026-11-11"})
 		rows = {row.action: row for row in doc.details}
 		self.assertEqual(getdate(rows["TA-TEST-YARN"].rescheduled_date), getdate("2026-11-04"))
-		self.assertEqual(getdate(rows["TA-TEST-KNIT"].rescheduled_date), getdate("2026-11-09"))
-		self.assertEqual(getdate(rows["TA-TEST-KNIT"].rescheduled_start_date), getdate("2026-11-09"))
+		self.assertEqual(getdate(rows["TA-TEST-KNIT"].rescheduled_date), getdate("2026-11-10"))
+		self.assertEqual(getdate(rows["TA-TEST-KNIT"].rescheduled_start_date), getdate("2026-11-10"))
 		self.assertEqual(rows["TA-TEST-KNIT"].date_diff, -1)
 		self.assertEqual(rows["TA-TEST-KNIT"].performance, 85)
 		self.assertEqual(rows["TA-TEST-KNIT"].actual_delay, -3)
-		self.assertEqual(getdate(rows["TA-TEST-CUT"].rescheduled_date), getdate("2026-11-11"))
+		self.assertEqual(getdate(rows["TA-TEST-CUT"].rescheduled_date), getdate("2026-11-12"))
 
 	def test_reason_follows_rescheduled_date_from_same_save(self):
-		"""KNIT is on time against YARN's new actual date, so it needs no reason."""
+		"""KNIT is on time against its rescheduled date shifted by YARN's actual date, so it needs no reason."""
 		doc = frappe.get_doc("SD YRP Time and Action", self.name)
 		rows = {row.action: row for row in doc.details}
 		rows["TA-TEST-YARN"].update({"actual_date": "2026-11-06", "reason": "late"})
-		rows["TA-TEST-KNIT"].actual_date = "2026-11-09"
+		rows["TA-TEST-KNIT"].actual_date = "2026-11-10"
 		frappe.flags.in_time_and_action_update = True
 		doc.save()
 		self.assertEqual(rows["TA-TEST-KNIT"].date_diff, 0)
+
+	def test_five_action_depends_on_enforces_locking_while_schedule_chains_from_previous_row(self):
+		"""act3 depends on act1: schedule chains from act2, while locking/ordering rules still enforce act1."""
+		five_steps = [
+			("TA-TEST-ACT1", 2),
+			("TA-TEST-ACT2", 3),
+			("TA-TEST-ACT3", 2),
+			("TA-TEST-ACT4", 1),
+			("TA-TEST-ACT5", 1),
+		]
+		master = make_master(five_steps, {"TA-TEST-ACT3": ["TA-TEST-ACT1"]})
+		ta_name = create_time_and_action("SD YRP Lot", make_lot(), master.name, "2026-11-01")
+		doc = frappe.get_doc("SD YRP Time and Action", ta_name)
+		rows = {row.action: row for row in doc.details}
+		self.assertEqual(getdate(rows["TA-TEST-ACT1"].rescheduled_date), getdate("2026-11-03"))
+		self.assertEqual(getdate(rows["TA-TEST-ACT2"].rescheduled_date), getdate("2026-11-06"))
+		self.assertEqual(getdate(rows["TA-TEST-ACT3"].rescheduled_date), getdate("2026-11-08"))
+
+		# act3 still cannot be dated until act1 is dated
+		with self.assertRaisesRegex(frappe.ValidationError, "TA-TEST-ACT1"):
+			save_actuals(ta_name, {"TA-TEST-ACT3": "2026-11-08"})
+
+		# Date act1 and act2: act3 shifts from act2's actual date, not act1's
+		doc = save_actuals(ta_name, {"TA-TEST-ACT1": "2026-11-04", "TA-TEST-ACT2": "2026-11-10"})
+		rows = {row.action: row for row in doc.details}
+		self.assertEqual(getdate(rows["TA-TEST-ACT3"].rescheduled_date), getdate("2026-11-12"))
+		self.assertEqual(getdate(rows["TA-TEST-ACT4"].rescheduled_date), getdate("2026-11-13"))
+		self.assertEqual(getdate(rows["TA-TEST-ACT5"].rescheduled_date), getdate("2026-11-14"))
+		self.assertEqual(getdate(doc.dependent_details[0].dependent_action_date), getdate("2026-11-04"))
+
+		# act3 still cannot be dated before act1's actual date
+		with self.assertRaisesRegex(frappe.ValidationError, "04-11-2026"):
+			save_actuals(ta_name, {"TA-TEST-ACT3": "2026-11-03"})
+
+		# Dating act3 succeeds and locks act1 from being changed or cleared
+		save_actuals(ta_name, {"TA-TEST-ACT3": "2026-11-12"})
+		with self.assertRaisesRegex(frappe.ValidationError, "TA-TEST-ACT3"):
+			save_actuals(ta_name, {"TA-TEST-ACT1": None})
 
 	def test_desk_save_of_actual_date_is_refused(self):
 		doc = frappe.get_doc("SD YRP Time and Action", self.name)

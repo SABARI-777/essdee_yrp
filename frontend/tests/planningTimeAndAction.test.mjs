@@ -10,9 +10,11 @@ import {
 	getDocumentBack, getReviseMessage, getRowStatus, getRunningDelay, getSaveMessage, reportCell, reportTone, resolveQueueSelection,
 } from "../src/departments/planning/time-and-action/timeAndAction.js"
 import {
-	describeActionChanges, getDependsOn, getDependsOnOptions, getEditDependsOnOptions, getInsertSlots, getLastDatedIndex,
-	getRemovableActions, getRequiredByOptions, pruneEditsForRemove, setDependencyEdit, setLeadTimeEdit,
+	describeActionChanges, getDefaultDependsOn, getDefaultRequiredBy, getDependsOn, getDependsOnOptions, getEditDependsOnOptions,
+	getInsertSlots, getLastDatedIndex, getRemovableActions, getRequiredByOptions, hasExplicitDependencies, pruneEditsForRemove,
+	reconcileAddForm, setDependencyEdit, setLeadTimeEdit,
 } from "../src/departments/planning/time-and-action/timeAndActionSteps.js"
+import { useTimeAndActionEditor } from "../src/departments/planning/time-and-action/useTimeAndActionEditor.js"
 import { departments, getWorkspacePaths } from "../src/departments/registry.js"
 
 test("Planning shows a Time and Action Update card after Lot", () => {
@@ -135,7 +137,8 @@ test("Update page has Back only when opened from a document", () => {
 test("queue cards show the T&A, running delay chip, item, Lot or PO and dated progress", () => {
 	const queue = taSource("TimeAndActionQueue.vue")
 	assert.match(queue, /Open T&A Queue/)
-	assert.match(queue, /<LinkField v-model="item" doctype="Item" label="Item"[\s\S]*?<LinkField v-model="action" doctype="SD YRP Action" label="Action"/)
+	assert.match(queue, /<LinkField v-model="item" doctype="Item" label="Item"[\s\S]*?<LinkField v-model="action" doctype="SD YRP Action" label="Action" :search-handler="searchActions"/)
+	assert.match(queue, /searchOpenTimeAndActionActions\(txt, \{ lot: lot\.value, item: item\.value \}\)/)
 	assert.match(queue, /getRunningDelay\(row\.delay\)\.tone === 'late' \? 'late' : 'ok'/)
 	assert.match(queue, /<strong class="ta-card__against">\{\{ againstShortLabel\(row\.against\) \}\} \{\{ row\.against_id \}\}<\/strong>/)
 	assert.match(queue, /<span class="ta-card__name">\{\{ row\.name \}\}<\/span>/)
@@ -339,4 +342,318 @@ test("queue refresh advances selection when saved T&A drops out, keeps surviving
 	assert.match(panel, /if \(current !== sequence\) return\n\t\tconst previousRows = rows\.value\n\t\tconst nextRows = payload \|\| \[\]\n\t\trows\.value = nextRows\n\t\tconst nextSelected = resolveQueueSelection\(previousRows, nextRows, selected\.value\)\n\t\tif \(nextSelected !== selected\.value\) open\(nextSelected\)/)
 	assert.match(panel, /function reverted\(name\) \{\n\tsequence \+= 1\n\tloading\.value = false/)
 	assert.match(panel, /function completed\(\) \{\n\temit\("changed"\)\n\tload\(\)\n\}/)
+})
+
+test("Update Action leaves Depends On empty on sequential T&As and chains both sides on explicit-dependency T&As", () => {
+	const sequentialRows = [
+		{ action: "CUTTING", actual_date: "2026-11-05", depends_on: {} },
+		{ action: "SEWING", actual_date: null, depends_on: {} },
+		{ action: "PACKING", actual_date: null, depends_on: {} },
+	]
+	assert.equal(hasExplicitDependencies(sequentialRows), false)
+	assert.deepEqual(getDefaultDependsOn(sequentialRows, "SEWING"), [])
+	assert.deepEqual(getDefaultRequiredBy(sequentialRows, "SEWING"), [])
+
+	const explicitRows = [
+		{ action: "CUTTING", actual_date: "2026-11-05", depends_on: {} },
+		{ action: "SEWING", actual_date: null, depends_on: { CUTTING: "2026-11-05" } },
+		{ action: "IRONING", actual_date: null, depends_on: { CUTTING: "2026-11-05" } },
+		{ action: "PACKING", actual_date: null, depends_on: { SEWING: null } },
+	]
+	assert.equal(hasExplicitDependencies(explicitRows), true)
+	assert.deepEqual(getDefaultDependsOn(explicitRows, "CUTTING"), ["CUTTING"])
+	assert.deepEqual(getDefaultRequiredBy(explicitRows, "CUTTING"), ["SEWING", "IRONING"])
+	assert.deepEqual(getDefaultDependsOn(explicitRows, "SEWING"), ["SEWING"])
+	assert.deepEqual(getDefaultRequiredBy(explicitRows, "SEWING"), ["PACKING"])
+	assert.deepEqual(getDefaultDependsOn(explicitRows, null), [])
+	assert.deepEqual(getDefaultRequiredBy(explicitRows, null), [])
+
+	const dialog = taSource("UpdateActionsDialog.vue")
+	assert.match(dialog, /depends_on: getDefaultDependsOn\(rows\.value, after\)/)
+	assert.match(dialog, /required_by: getDefaultRequiredBy\(rows\.value, after\)/)
+	assert.match(dialog, /syncFormWithRows\(\)/)
+	const desk = readFileSync(new URL("../../essdee_yrp/public/js/TimeAndAction/TandAUpdateActions.js", import.meta.url), "utf8")
+	assert.match(desk, /dialog\.set_value\("depends_on", default_depends_on\(rows\(\), after\)\)/)
+	assert.match(desk, /dialog\.set_value\("required_by", default_required_by\(rows\(\), after\)\)/)
+
+	// Removing SEWING prunes it from form.required_by without changing a still-valid after_action.
+	const withoutSewing = explicitRows.filter((row) => row.action !== "SEWING")
+	assert.deepEqual(
+		reconcileAddForm(withoutSewing, { after_action: "CUTTING", depends_on: ["CUTTING"], required_by: ["SEWING", "IRONING"] }),
+		{ after_action: "CUTTING", depends_on: ["CUTTING"], required_by: ["IRONING"] },
+	)
+	// Removing the currently selected after_action resets Position to the first valid slot and recomputes defaults.
+	assert.deepEqual(
+		reconcileAddForm(withoutSewing, { after_action: "SEWING", depends_on: ["SEWING"], required_by: ["PACKING"] }),
+		{ after_action: "CUTTING", depends_on: ["CUTTING"], required_by: ["IRONING"] },
+	)
+})
+
+function makeEditorPayload(overrides = {}) {
+	return {
+		name: "TA-1",
+		status: "In Progress",
+		modified: "2026-12-28 10:00:00",
+		is_administrator: true,
+		end_date: "2026-12-20",
+		rows: [
+			{ action: "CUTTING", actual_date: null, rescheduled_date: "2026-12-10", date: "2026-12-10", reason: "", depends_on: {}, dated_successors: [] },
+			{ action: "SEWING", actual_date: null, rescheduled_date: "2026-12-15", date: "2026-12-15", reason: "", depends_on: {}, dated_successors: [] },
+			{ action: "PACKING", actual_date: null, rescheduled_date: "2026-12-20", date: "2026-12-20", reason: "", depends_on: {}, dated_successors: [] },
+		],
+		...overrides,
+	}
+}
+
+function makeDeferred() {
+	let resolve
+	let reject
+	const promise = new Promise((res, rej) => {
+		resolve = res
+		reject = rej
+	})
+	return { promise, resolve, reject }
+}
+
+test("useTimeAndActionEditor serializes rapid actual dates without dropping edits or flickering queued rows", async () => {
+	const base = makeEditorPayload()
+	const calls = []
+	const deferreds = []
+	const editor = useTimeAndActionEditor("TA-1", {
+		getUpdateData: async () => structuredClone(base),
+		getSupplierChips: async () => ({}),
+		previewActualDates: (_name, pending) => {
+			calls.push(structuredClone(pending))
+			const deferred = makeDeferred()
+			deferreds.push(deferred)
+			return deferred.promise
+		},
+	})
+	await editor.load()
+
+	const first = editor.setActual(editor.rows.value[0], "2026-12-12")
+	const second = editor.setActual(editor.rows.value[1], "2026-12-16")
+	// Only the first request is in flight while the second waits in the serial queue.
+	assert.equal(calls.length, 1)
+	assert.deepEqual(calls[0].map((item) => [item.action, item.actual_date]), [["CUTTING", "2026-12-12"]])
+	assert.equal(editor.rows.value[1].actual_date, "2026-12-16")
+
+	deferreds[0].resolve(makeEditorPayload({
+		end_date: "2026-12-22",
+		rows: [
+			{ ...base.rows[0], actual_date: "2026-12-12" },
+			{ ...base.rows[1], actual_date: null, rescheduled_date: "2026-12-17" },
+			{ ...base.rows[2], rescheduled_date: "2026-12-22" },
+		],
+	}))
+	await first
+
+	// Second request now starts with BOTH CUTTING and SEWING; SEWING stayed visible without flicker.
+	assert.equal(calls.length, 2)
+	assert.deepEqual(calls[1].map((item) => [item.action, item.actual_date]), [
+		["CUTTING", "2026-12-12"],
+		["SEWING", "2026-12-16"],
+	])
+	assert.equal(editor.rows.value[1].actual_date, "2026-12-16")
+	assert.equal(editor.busy.value, true)
+
+	deferreds[1].resolve(makeEditorPayload({
+		end_date: "2026-12-24",
+		rows: [
+			{ ...base.rows[0], actual_date: "2026-12-12" },
+			{ ...base.rows[1], actual_date: "2026-12-16", rescheduled_date: "2026-12-17" },
+			{ ...base.rows[2], rescheduled_date: "2026-12-24" },
+		],
+	}))
+	await second
+	assert.equal(editor.busy.value, false)
+	assert.equal(editor.rows.value[0].actual_date, "2026-12-12")
+	assert.equal(editor.rows.value[1].actual_date, "2026-12-16")
+	assert.equal(editor.rows.value[2].rescheduled_date, "2026-12-24")
+})
+
+test("useTimeAndActionEditor attributes errors to the failing row when an earlier rapid edit is invalid and a later one is valid", async () => {
+	const base = makeEditorPayload()
+	const calls = []
+	const deferreds = []
+	const editor = useTimeAndActionEditor("TA-1", {
+		getUpdateData: async () => structuredClone(base),
+		getSupplierChips: async () => ({}),
+		previewActualDates: (_name, pending) => {
+			calls.push(structuredClone(pending))
+			const deferred = makeDeferred()
+			deferreds.push(deferred)
+			return deferred.promise
+		},
+	})
+	await editor.load()
+
+	const first = editor.setActual(editor.rows.value[0], "2099-01-01")
+	const second = editor.setActual(editor.rows.value[1], "2026-12-16")
+	const third = editor.setActual(editor.rows.value[2], "2026-12-19")
+
+	// First fails -> error stays on CUTTING; second runs with SEWING only.
+	deferreds[0].reject(new Error("Actual date cannot be in the future."))
+	await first
+	assert.equal(editor.rows.value[0].error, "Actual date cannot be in the future.")
+	assert.equal(editor.rows.value[0].inputValue, "2099-01-01")
+	assert.equal(calls.length, 2)
+	assert.deepEqual(calls[1].map((item) => [item.action, item.actual_date]), [["SEWING", "2026-12-16"]])
+
+	deferreds[1].resolve(makeEditorPayload({
+		end_date: "2026-12-23",
+		rows: [
+			base.rows[0],
+			{ ...base.rows[1], actual_date: "2026-12-16" },
+			{ ...base.rows[2], rescheduled_date: "2026-12-23" },
+		],
+	}))
+	await second
+	assert.equal(calls.length, 3)
+	assert.deepEqual(calls[2].map((item) => [item.action, item.actual_date]), [
+		["SEWING", "2026-12-16"],
+		["PACKING", "2026-12-19"],
+	])
+
+	deferreds[2].resolve(makeEditorPayload({
+		end_date: "2026-12-19",
+		rows: [
+			base.rows[0],
+			{ ...base.rows[1], actual_date: "2026-12-16" },
+			{ ...base.rows[2], actual_date: "2026-12-19", rescheduled_date: "2026-12-23" },
+		],
+	}))
+	await third
+
+	assert.equal(editor.busy.value, false)
+	assert.equal(editor.rows.value[0].error, "Actual date cannot be in the future.")
+	assert.equal(editor.rows.value[0].inputValue, "2099-01-01")
+	assert.equal(editor.rows.value[1].actual_date, "2026-12-16")
+	assert.equal(editor.rows.value[1].error, "")
+	assert.equal(editor.rows.value[2].actual_date, "2026-12-19")
+	assert.equal(editor.rows.value[2].error, "")
+})
+
+test("useTimeAndActionEditor preserves cleared and edited reasons when a date preview fails or resolves", async () => {
+	const base = makeEditorPayload({
+		rows: [
+			{ action: "CUTTING", actual_date: "2026-12-12", rescheduled_date: "2026-12-10", date: "2026-12-10", reason: "Old reason", depends_on: {}, dated_successors: [] },
+			{ action: "SEWING", actual_date: null, rescheduled_date: "2026-12-15", date: "2026-12-15", reason: "", depends_on: {}, dated_successors: [] },
+			{ action: "PACKING", actual_date: null, rescheduled_date: "2026-12-20", date: "2026-12-20", reason: "", depends_on: {}, dated_successors: [] },
+		],
+	})
+	const calls = []
+	const deferreds = []
+	const editor = useTimeAndActionEditor("TA-1", {
+		getUpdateData: async () => structuredClone(base),
+		getSupplierChips: async () => ({}),
+		previewActualDates: (_name, pending) => {
+			calls.push(structuredClone(pending))
+			const deferred = makeDeferred()
+			deferreds.push(deferred)
+			return deferred.promise
+		},
+	})
+	await editor.load()
+
+	// Clear saved reason on CUTTING, then enter an invalid date -> cleared reason must stay cleared.
+	editor.setReason(editor.rows.value[0], "")
+	const failed = editor.setActual(editor.rows.value[0], "2099-01-01")
+	assert.deepEqual(calls[0], [{ action: "CUTTING", actual_date: "2099-01-01", reason: null }])
+	deferreds[0].reject(new Error("Future date not allowed."))
+	await failed
+	assert.equal(editor.rows.value[0].reason, "")
+	assert.equal(editor.rows.value[0].actual_date, "2026-12-12")
+	assert.equal(editor.rows.value[0].error, "Future date not allowed.")
+
+	// Typing a reason while SEWING's preview is in flight is preserved when the preview resolves.
+	const sewing = editor.setActual(editor.rows.value[1], "2026-12-17")
+	editor.setReason(editor.rows.value[1], "Machine breakdown")
+	deferreds[1].resolve(makeEditorPayload({
+		rows: [
+			base.rows[0],
+			{ ...base.rows[1], actual_date: "2026-12-17", reason: "" },
+			{ ...base.rows[2], rescheduled_date: "2026-12-22" },
+		],
+	}))
+	await sewing
+	assert.equal(editor.rows.value[0].reason, "")
+	assert.equal(editor.rows.value[1].reason, "Machine breakdown")
+})
+
+test("useTimeAndActionEditor locks editing during reload and invalidates in-flight previews on reload or reset", async () => {
+	const initial = makeEditorPayload({ modified: "2026-12-28 10:00:00" })
+	const reloaded = makeEditorPayload({
+		modified: "2026-12-28 10:05:00",
+		rows: [
+			...initial.rows,
+			{ action: "DISPATCH", actual_date: null, rescheduled_date: "2026-12-23", date: "2026-12-23", reason: "", depends_on: {}, dated_successors: [] },
+		],
+	})
+	let loadCall = 0
+	const reloadDeferred = makeDeferred()
+	const previewDeferreds = []
+	const editor = useTimeAndActionEditor("TA-1", {
+		getUpdateData: () => {
+			loadCall += 1
+			return loadCall === 1 ? Promise.resolve(structuredClone(initial)) : reloadDeferred.promise
+		},
+		getSupplierChips: async () => ({}),
+		previewActualDates: () => {
+			const deferred = makeDeferred()
+			previewDeferreds.push(deferred)
+			return deferred.promise
+		},
+	})
+	await editor.load()
+
+	const stalePreview = editor.setActual(editor.rows.value[0], "2026-12-12")
+	const reloadPromise = editor.load()
+
+	// While reload is in flight, rows are locked and setActual is ignored.
+	assert.equal(editor.loading.value, true)
+	assert.equal(editor.busy.value, true)
+	assert.equal(editor.rows.value[0].editable, false)
+	await editor.setActual(editor.rows.value[1], "2026-12-14")
+
+	reloadDeferred.resolve(structuredClone(reloaded))
+	await reloadPromise
+
+	assert.equal(editor.loading.value, false)
+	assert.equal(editor.busy.value, false)
+	assert.equal(editor.rows.value.length, 4)
+	assert.equal(editor.rows.value[0].actual_date, null)
+	assert.equal(editor.rows.value[3].action, "DISPATCH")
+	assert.equal(editor.rows.value[3].editable, true)
+
+	// A new edit after reload runs immediately even before the stale pre-reload preview settles.
+	const freshEdit = editor.setActual(editor.rows.value[3], "2026-12-22")
+	assert.equal(previewDeferreds.length, 2)
+	previewDeferreds[1].resolve(makeEditorPayload({
+		modified: reloaded.modified,
+		rows: [...reloaded.rows.slice(0, 3), { ...reloaded.rows[3], actual_date: "2026-12-22" }],
+	}))
+	await freshEdit
+	assert.equal(editor.rows.value[3].actual_date, "2026-12-22")
+
+	// Stale pre-reload preview arrives late and is ignored.
+	previewDeferreds[0].resolve(makeEditorPayload({
+		rows: [{ ...initial.rows[0], actual_date: "2026-12-12" }, initial.rows[1], initial.rows[2]],
+	}))
+	await stalePreview
+	assert.equal(editor.rows.value[0].actual_date, null)
+	assert.equal(editor.rows.value[3].actual_date, "2026-12-22")
+})
+
+test("Time and Action mutations invalidate the Planning Dashboard store across editor and dialogs", () => {
+	const editor = taSource("TimeAndActionEditor.vue")
+	assert.match(editor, /import \{ planningDashboardStore \} from "\.\.\/dashboard\/dashboardStore\.js"/)
+	assert.match(editor, /async function commit\(\)[\s\S]*?planningDashboardStore\.invalidate\(\)/)
+	assert.match(editor, /async function runComplete\(\)[\s\S]*?planningDashboardStore\.invalidate\(\)/)
+	assert.match(editor, /async function reload\(\)[\s\S]*?planningDashboardStore\.invalidate\(\)/)
+	assert.match(editor, /async function runRevise\(\)[\s\S]*?planningDashboardStore\.invalidate\(\)/)
+	assert.match(taSource("RevertTimeAndActionButton.vue"), /await revertTimeAndAction\(name\)[\s\S]*?planningDashboardStore\.invalidate\(\)/)
+	assert.match(taSource("CreateTimeAndActionDialog.vue"), /await createTimeAndAction\([\s\S]*?planningDashboardStore\.invalidate\(\)/)
+	assert.match(taSource("ConvertToLotTimeAndActionDialog.vue"), /await convertToLotTimeAndAction\([\s\S]*?planningDashboardStore\.invalidate\(\)/)
+	assert.match(taSource("SplitTimeAndActionDialog.vue"), /await splitTimeAndAction\([\s\S]*?planningDashboardStore\.invalidate\(\)/)
 })

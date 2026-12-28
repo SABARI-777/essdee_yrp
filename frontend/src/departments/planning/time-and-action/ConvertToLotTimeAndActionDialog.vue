@@ -42,6 +42,7 @@ import Skeleton from "primevue/skeleton"
 import { ref } from "vue"
 
 import { convertToLotTimeAndAction, getConvertibleLots } from "../../../api/timeAndAction.js"
+import { planningDashboardStore } from "../dashboard/dashboardStore.js"
 import { convertConfirmMessage, lotOptionLabel, toggleLot } from "./productionOrderTimeAndAction.js"
 
 /** Convert to Lot T&A: pick linked Lots without a T&A, confirm, then links to the created T&As. */
@@ -81,6 +82,7 @@ async function convert() {
 	try {
 		createdLots.value = [...selected.value]
 		created.value = await convertToLotTimeAndAction(props.timeAndAction, selected.value) || []
+		planningDashboardStore.invalidate()
 		emit("converted", created.value)
 	} catch (reason) {
 		error.value = reason?.message || "Unable to convert to Lot T&A."

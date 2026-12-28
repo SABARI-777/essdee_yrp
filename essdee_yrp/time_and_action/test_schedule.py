@@ -37,7 +37,7 @@ class TestSchedule(TimeAndActionTestCase):
 		self.assertEqual(get_working_day_diff("2026-11-10", "2026-11-06", holidays), 3)
 		self.assertEqual(get_working_day_diff("2026-11-06", "2026-11-10", holidays), -3)
 
-	def test_schedule_uses_latest_dependency(self):
+	def test_schedule_always_chains_from_previous_row_ignoring_dependencies(self):
 		rows = [
 			ScheduleRow("A", 1, getdate("2026-11-01")),
 			ScheduleRow("B", 1, getdate("2026-11-03")),
@@ -45,7 +45,88 @@ class TestSchedule(TimeAndActionTestCase):
 			ScheduleRow("D", 2),
 		]
 		schedule = build_schedule(rows, {"D": ["A", "B", "C"]}, getdate("2026-10-30"), NO_HOLIDAYS)
-		self.assertEqual(schedule["D"], getdate("2026-11-05"))
+		# D chains from previous row C (2026-11-02 + 2), not from later dependency B (2026-11-03 + 2)
+		self.assertEqual(schedule["D"], getdate("2026-11-04"))
+
+	def test_five_action_schedule_chains_from_previous_row_not_depends_on(self):
+		"""With act1..act5 where act3 depends on act1, act3's date chains from act2's effective date."""
+		deps = {"act3": ["act1"]}
+		start = getdate("2026-11-01")
+		planned = build_schedule(
+			[
+				ScheduleRow("act1", 2),
+				ScheduleRow("act2", 3),
+				ScheduleRow("act3", 2),
+				ScheduleRow("act4", 1),
+				ScheduleRow("act5", 1),
+			],
+			deps,
+			start,
+			NO_HOLIDAYS,
+		)
+		self.assertEqual(
+			planned,
+			dict(
+				zip(
+					("act1", "act2", "act3", "act4", "act5"),
+					dates("2026-11-03", "2026-11-06", "2026-11-08", "2026-11-09", "2026-11-10"),
+					strict=True,
+				)
+			),
+		)
+
+		# When act2 gets an actual date, act3 shifts from act2's actual date (cascading to act4, act5)
+		act2_dated = build_schedule(
+			[
+				ScheduleRow("act1", 2),
+				ScheduleRow("act2", 3, getdate("2026-11-10")),
+				ScheduleRow("act3", 2),
+				ScheduleRow("act4", 1),
+				ScheduleRow("act5", 1),
+			],
+			deps,
+			start,
+			NO_HOLIDAYS,
+		)
+		self.assertEqual(
+			act2_dated,
+			dict(
+				zip(
+					("act1", "act2", "act3", "act4", "act5"),
+					dates("2026-11-03", "2026-11-06", "2026-11-12", "2026-11-13", "2026-11-14"),
+					strict=True,
+				)
+			),
+		)
+
+		# Skipping holidays/workstation leave days when chaining from act2
+		act3_leave = HolidayCalendar(
+			frozenset(dates("2026-11-11")), getdate("2026-01-01"), getdate("2027-12-31")
+		)
+		with_leave = build_schedule(
+			[
+				ScheduleRow("act1", 2),
+				ScheduleRow("act2", 3, getdate("2026-11-10")),
+				ScheduleRow("act3", 2, holidays=act3_leave),
+				ScheduleRow("act4", 1),
+				ScheduleRow("act5", 1),
+			],
+			deps,
+			start,
+			NO_HOLIDAYS,
+		)
+		self.assertEqual(with_leave["act3"], getdate("2026-11-13"))
+		self.assertEqual(with_leave["act4"], getdate("2026-11-14"))
+		self.assertEqual(with_leave["act5"], getdate("2026-11-15"))
+
+	def test_schedule_still_validates_dependency_order(self):
+		with self.assertRaisesRegex(frappe.ValidationError, "must come earlier"):
+			build_schedule(
+				[ScheduleRow("A", 1), ScheduleRow("B", 1)],
+				{"A": ["B"]},
+				getdate("2026-11-01"),
+				NO_HOLIDAYS,
+			)
 
 	def test_schedule_follows_actual_dates(self):
 		deps = {"B": ["A"], "C": ["B"]}
@@ -69,8 +150,8 @@ class TestSchedule(TimeAndActionTestCase):
 		)
 		self.assertEqual(late["C"], getdate("2026-11-13"))
 
-	def test_dated_rows_are_rescheduled_from_their_dependencies(self):
-		"""A dated row's expected date follows its dependencies' actual dates, not its own actual date."""
+	def test_dated_rows_are_rescheduled_from_previous_row(self):
+		"""A dated row's expected date follows the previous row's effective date, not its own actual date."""
 		rows = [
 			ScheduleRow("A", 3, getdate("2026-11-03")),
 			ScheduleRow("B", 2, getdate("2026-11-10")),
