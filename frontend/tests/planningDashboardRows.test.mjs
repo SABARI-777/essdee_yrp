@@ -27,6 +27,7 @@ import {
 	sortDashboardRows,
 	statusCards,
 	statusTone,
+	taStatusTone,
 	tileDrill,
 } from "../src/departments/planning/dashboard/dashboardRows.js"
 import { windowRows } from "../src/departments/planning/dashboard/rowWindow.js"
@@ -215,8 +216,8 @@ test("PO Created view swaps cut/stitching/packed/dispatched for Purchase Order, 
 	assert.equal(showBalanceColumn([PO_CREATED]), false)
 
 	const poRows = [
-		lot({ lot: "P-2", ppo: "PPO-1", item: "A", status: PO_CREATED, status_rank: 400, has_work_order: false, qty: 300, ppo_qty: 300, balance: 300, purchase_orders: [{ name: "PO-020", status: "To Receive" }], po_last_grn: { name: "GRN-020", posting_date: "2026-12-21" }, ta_status: "Delayed", ta_expected_delivery: "2026-10-10" }),
-		lot({ lot: "P-1", ppo: "PPO-1", item: "A", status: PO_CREATED, status_rank: 400, has_work_order: false, qty: 200, ppo_qty: 200, balance: 200, purchase_orders: [{ name: "PO-005", status: "To Receive" }, { name: "PO-020", status: "To Receive" }], po_last_grn: { name: "GRN-005", posting_date: "2026-12-15" }, ta_status: "On Time", ta_expected_delivery: "2026-09-25" }),
+		lot({ lot: "P-2", ppo: "PPO-1", item: "A", status: PO_CREATED, status_rank: 400, has_work_order: false, qty: 300, ppo_qty: 300, balance: 300, purchase_orders: [{ name: "PO-020", status: "To Receive" }], po_last_grn: { name: "GRN-020", posting_date: "2026-12-21" }, ta_status: "FABRIC RECEIPT", ta_expected_delivery: "2026-10-10" }),
+		lot({ lot: "P-1", ppo: "PPO-1", item: "A", status: PO_CREATED, status_rank: 400, has_work_order: false, qty: 200, ppo_qty: 200, balance: 200, purchase_orders: [{ name: "PO-005", status: "To Receive" }, { name: "PO-020", status: "To Receive" }], po_last_grn: { name: "GRN-005", posting_date: "2026-12-15" }, ta_status: "CUTTING", ta_expected_delivery: "2026-09-25" }),
 	]
 	assert.deepEqual(sortDashboardRows(poRows, { key: "purchase_orders", direction: 1 }, ppos).map((row) => row.lot), ["P-1", "P-2"])
 	assert.deepEqual(sortDashboardRows(poRows, { key: "po_last_grn", direction: 1 }, ppos).map((row) => row.lot), ["P-1", "P-2"])
@@ -228,8 +229,8 @@ test("PO Created view swaps cut/stitching/packed/dispatched for Purchase Order, 
 
 	const csv = dashboardCsv(poRows, false, ppos, "po-created").split("\n")
 	assert.equal(csv[0], "#,PPO,Lot,Item,Product Category,Status,PPO Qty,Lot Qty,PPO Delivery Date,T&A Resc Date,Purchase Order,Last GRN Date,T&A Status")
-	assert.ok(csv[1].includes("PPO-1,P-2,A,,PO Created,300,300,,2026-10-10,PO-020,2026-12-21,Delayed"), csv[1])
-	assert.ok(csv[2].includes('PPO-1,P-1,A,,PO Created,200,200,,2026-09-25,"PO-005, PO-020",2026-12-15,On Time'), csv[2])
+	assert.ok(csv[1].includes("PPO-1,P-2,A,,PO Created,300,300,,2026-10-10,PO-020,2026-12-21,FABRIC RECEIPT"), csv[1])
+	assert.ok(csv[2].includes('PPO-1,P-1,A,,PO Created,200,200,,2026-09-25,"PO-005, PO-020",2026-12-15,CUTTING'), csv[2])
 })
 
 test("stage-aware table modes drop always-zero downstream columns and surface Last DC and Last GRN", () => {
@@ -381,12 +382,42 @@ test("stage-aware table modes drop always-zero downstream columns and surface La
 	assert.ok(sewCsv[1].includes("PPO-1,D-2,A,,Dyeing,300,300,,,250,100,2026-12-18,2026-12-17"), sewCsv[1])
 
 	const groupedTa = groupDashboardRows([
-		{ ...knitRows[0], ta_status: "On Time", ta_last_action: "KNITTING", ta_expected_action: "DISPATCH", ta_last_rescheduled_date: "2026-12-10", delivery: "2027-01-10" },
-		{ ...knitRows[1], ta_status: "Delayed", ta_last_action: "DYEING", ta_expected_action: "PACKING", ta_last_rescheduled_date: "2026-12-12", delivery: "2027-01-10" },
+		{ ...knitRows[0], status: "In sewing", status_rank: 1000, ta_name: "TA-1", ta_status: "DISPATCH", ta_last_action: "SEWING", ta_expected_delivery: "2027-01-25", ta_expected_action: "DISPATCH", ta_last_rescheduled_date: "2026-12-10", delivery: "2027-01-10" },
+		{ ...knitRows[1], status: "Knitting", status_rank: 601, ta_name: "TA-2", ta_status: "FABRIC RECEIPT", ta_last_action: "PO RELEASE", ta_expected_delivery: "2027-01-18", ta_expected_action: "DISPATCH", ta_last_rescheduled_date: "2026-12-12", delivery: "2027-01-10" },
 	])[0]
-	assert.equal(groupedTa.ta_status, "Delayed")
-	assert.equal(groupedTa.ta_last_action, "DYEING")
-	assert.equal(groupedTa.ta_expected_action, "PACKING")
+	assert.equal(groupedTa.ta_name, "TA-2")
+	assert.equal(groupedTa.ta_status, "FABRIC RECEIPT")
+	assert.equal(groupedTa.ta_last_action, "PO RELEASE")
+	assert.equal(groupedTa.ta_expected_delivery, "2027-01-25")
+	assert.equal(groupedTa.ta_expected_action, "DISPATCH")
+
+	// Fallback when furthest-behind lot lacks a ta_status
+	const groupedTaFallback = groupDashboardRows([
+		{ ...knitRows[0], status: "In sewing", status_rank: 1000, ta_name: "TA-1", ta_status: "CUTTING" },
+		{ ...knitRows[1], status: "Knitting", status_rank: 601, ta_name: null, ta_status: null },
+	])[0]
+	assert.equal(groupedTaFallback.ta_status, "CUTTING")
+
+	// taStatusTone and ta_status sorting
+	assert.deepEqual(
+		[TA_NOT_CREATED, "Completed", "CUTTING", "FABRIC RECEIPT", null, ""].map(taStatusTone),
+		["red", "green", "blue", "blue", "neutral", "neutral"],
+	)
+	const taSortRows = [
+		lot({ lot: "T-1", ppo: "PPO-1", ta_status: "Completed" }),
+		lot({ lot: "T-2", ppo: "PPO-1", ta_status: "SEWING" }),
+		lot({ lot: "T-3", ppo: "PPO-1", ta_status: TA_NOT_CREATED }),
+		lot({ lot: "T-4", ppo: "PPO-1", ta_status: "CUTTING" }),
+		lot({ lot: "T-5", ppo: "PPO-1", ta_status: null }),
+	]
+	assert.deepEqual(
+		sortDashboardRows(taSortRows, { key: "ta_status", direction: 1 }, ppos).map((row) => row.lot),
+		["T-3", "T-4", "T-2", "T-1", "T-5"],
+	)
+	assert.deepEqual(
+		sortDashboardRows(taSortRows, { key: "ta_status", direction: -1 }, ppos).map((row) => row.lot),
+		["T-5", "T-1", "T-2", "T-4", "T-3"],
+	)
 
 	const taMissingCsv = dashboardCsv(
 		[{ ...rows[0], ta_status: TA_NOT_CREATED, ta_last_action: null, ta_last_rescheduled_date: null, ta_expected_delivery: null }],
@@ -520,14 +551,19 @@ test("every status filter preserves the exact same canonical column order", () =
 	}
 })
 
-test("DashboardTable renders renamed columns, date-only Last DC/GRN with hover, and T&A Resc Date with ta_expected_action subtext", () => {
+test("DashboardTable renders renamed columns, date-only Last DC/GRN with hover, no Posting Date/pcs labels, and clean T&A Resc Date", () => {
 	const tableSource = readFileSync(new URL("../src/departments/planning/dashboard/DashboardTable.vue", import.meta.url), "utf8")
 	assert.doesNotMatch(tableSource, /Last Action Resc Date|Last Resc Date|Delivery Date \(PPO\)/)
+	assert.doesNotMatch(tableSource, /data-posting-date|Posting Date/)
+	assert.doesNotMatch(tableSource, /<small class="pd-sub">pcs<\/small>/)
+	assert.doesNotMatch(tableSource, /<small class="pd-sub">boxes<\/small>/)
+	assert.match(tableSource, /visibleProcessUom\(row\.process_delivered_uom\)/)
+	assert.match(tableSource, /visibleProcessUom\(row\.process_received_uom\)/)
 	assert.match(tableSource, /key:\s*"ta_expected_delivery",\s*label:\s*"T&A Resc Date"/)
 	assert.match(tableSource, /key:\s*"delivery",\s*label:\s*"PPO Delivery Date"/)
 	assert.match(tableSource, /key:\s*"last_dc",\s*label:\s*"Last DC Date",\s*isDate:\s*true/)
 	assert.match(tableSource, /key:\s*"last_grn",\s*label:\s*"Last GRN Date",\s*isDate:\s*true/)
-	assert.match(tableSource, /<small v-if="row\.ta_expected_action" class="pd-sub" data-ta-expected-action>\{\{\s*row\.ta_expected_action\s*\}\}<\/small>/)
+	assert.doesNotMatch(tableSource, /data-ta-expected-action/)
 	assert.doesNotMatch(tableSource, /docSubtext/)
 	assert.doesNotMatch(tableSource, /row\.po_last_grn\.posting_date" class="pd-sub"/)
 	assert.match(tableSource, /data-last-dc @mouseenter="docCard\?\.show\([^"]+\)"[\s\S]*?formatDisplayDate\(row\.last_dc\.posting_date\)/)
@@ -537,6 +573,12 @@ test("DashboardTable renders renamed columns, date-only Last DC/GRN with hover, 
 	assert.match(tableSource, /formatDisplayDate\(row\.cutting_start_date\)/)
 	assert.match(tableSource, /<td v-if="showCuttingDates" class="pd-date" data-col="cutting_end_date">/)
 	assert.match(tableSource, /formatDisplayDate\(row\.cutting_end_date\)/)
+
+	const statusCardsSource = readFileSync(new URL("../src/departments/planning/dashboard/DashboardStatusCards.vue", import.meta.url), "utf8")
+	const cardButtonBlock = statusCardsSource.match(/<button[\s\S]*?<\/button>/)?.[0] || ""
+	assert.match(cardButtonBlock, /pd-status-card__metrics/)
+	assert.match(cardButtonBlock, /pd-status-card__qty/)
+	assert.doesNotMatch(cardButtonBlock, /\blots?\b|\bpcs\b|card\.caption|card\.ppoCaption/i)
 })
 
 test("PPO and Lot clicks drill into PPO Tracking on plain click and open directly on Ctrl/Cmd+Click", () => {
@@ -547,7 +589,8 @@ test("PPO and Lot clicks drill into PPO Tracking on plain click and open directl
 	assert.equal(shouldDrillPpoClick({ button: 1, ctrlKey: false, metaKey: false, shiftKey: false, altKey: false }), false)
 
 	const tableSource = readFileSync(new URL("../src/departments/planning/dashboard/DashboardTable.vue", import.meta.url), "utf8")
-	assert.match(tableSource, /<RouterLink v-else custom v-slot="\{ href \}" :to="ppoRoute\(row\)">/)
+	assert.doesNotMatch(tableSource, /<RouterLink v-if="hasPurchaseOrders\(row\)"/)
+	assert.match(tableSource, /<RouterLink custom v-slot="\{ href \}" :to="ppoRoute\(row\)">/)
 	assert.match(tableSource, /<a :href="href" class="pd-link" data-ppo-link @click="onPpoClick\(\$event, row\)">/)
 	assert.match(tableSource, /const lotRoute = \(lotName\) => \(\{ name: PLANNING_ROUTES\.lot, params: \{ lotId: lotName \} \}\)/)
 	assert.match(tableSource, /<RouterLink custom v-slot="\{ href \}" :to="lotRoute\(lot\.lot\)"><a :href="href" class="pd-link" data-lot-link @click="onLotClick\(\$event, lot\)">\{\{ lot\.lot \}\}<\/a><\/RouterLink>/)

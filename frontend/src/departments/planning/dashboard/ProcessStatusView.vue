@@ -52,7 +52,6 @@
 							<td><LotStatusPill :status="row.status" /></td>
 							<td class="pd-number">
 								<template v-if="row.ppo_qty != null">{{ formatQuantity(row.ppo_qty) }}</template>
-								<template v-else-if="dashboard?.ppos?.[row.ppo]?.boxes">{{ formatQuantity(dashboard.ppos[row.ppo].boxes) }}<small class="pd-sub">boxes</small></template>
 								<span v-else class="pd-muted">—</span>
 							</td>
 							<td class="pd-number">{{ formatQuantity(row.qty) }}</td>

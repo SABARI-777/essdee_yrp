@@ -19,10 +19,10 @@
 				@click="emit('toggle', card.status)"
 			>
 				<LotStatusPill :status="card.status" />
-				<b>{{ formatQuantity(card.count) }}</b>
-				<small v-if="card.caption">{{ card.caption }}</small>
-				<small v-else-if="card.ppoCaption">{{ card.ppoCaption }}</small>
-				<small v-else>lots · {{ formatQuantity(card.pieces) }} pcs{{ card.isNoWorkOrder ? " planned" : "" }}</small>
+				<span class="pd-status-card__metrics">
+					<b>{{ formatQuantity(card.count) }}</b>
+					<small class="pd-status-card__qty">{{ formatQuantity(card.pieces) }}</small>
+				</span>
 			</button>
 		</div>
 		<p v-else class="pd-empty">No lots match these filters.</p>

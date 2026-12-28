@@ -514,10 +514,11 @@ def get_goods_received_note_details(grn_names):
 
 
 def get_time_and_action_summaries(against, against_ids):
-	"""{against_id: {name, status, expected_delivery, last_action, last_rescheduled_date, last_actual_date}} for non-cancelled T&As.
+	"""{against_id: {name, status, expected_delivery, expected_action, next_action, last_action, last_rescheduled_date, last_actual_date}} for non-cancelled T&As.
 
-	Prefers an In Progress T&A over Completed/Frozen, then the newest creation. `last_action` is the last detail row (by idx)
-	with an `actual_date`, along with its `rescheduled_date` and `actual_date`.
+	Prefers an In Progress T&A over Completed/Frozen, then the newest creation. `next_action` is the first detail row (by idx)
+	without an `actual_date`. `last_action` is the last detail row (by idx) with an `actual_date`, along with its
+	`rescheduled_date` and `actual_date`.
 	"""
 	names = list(dict.fromkeys(name for name in against_ids if name))
 	if not names:
@@ -542,42 +543,64 @@ def get_time_and_action_summaries(against, against_ids):
 		return {}
 	chosen = {ta["against_id"]: ta for ta in tas}
 	details = frappe.db.sql(
-		"""select parent, action, rescheduled_date, actual_date, last_completed_rn, last_row_rn
+		"""select parent, action, date, rescheduled_date, actual_date, last_completed_rn, next_pending_rn, dispatch_rn
 		from (
-			select parent, action, rescheduled_date, actual_date,
+			select parent, action, date, rescheduled_date, actual_date,
 				case when actual_date is not null then
 					row_number() over (
 						partition by parent, case when actual_date is not null then 1 else 0 end
 						order by idx desc
 					)
 				end as last_completed_rn,
-				row_number() over (partition by parent order by idx desc) as last_row_rn
+				case when actual_date is null then
+					row_number() over (
+						partition by parent, case when actual_date is null then 1 else 0 end
+						order by idx asc
+					)
+				end as next_pending_rn,
+				case when lower(trim(ifnull(action, ''))) = 'dispatch' then
+					row_number() over (
+						partition by parent, case when lower(trim(ifnull(action, ''))) = 'dispatch' then 1 else 0 end
+						order by coalesce(actual_date, rescheduled_date, date) desc, idx desc
+					)
+				end as dispatch_rn
 			from `tabSD YRP Time and Action Detail`
 			where parenttype=%(parenttype)s and parentfield='details' and parent in %(parents)s
 		) ranked
-		where last_completed_rn = 1 or last_row_rn = 1""",
+		where last_completed_rn = 1 or next_pending_rn = 1 or dispatch_rn = 1""",
 		{"parenttype": TIME_AND_ACTION, "parents": tuple(ta["name"] for ta in chosen.values())},
 		as_dict=True,
 	)
 	last_completed_by_parent = {}
-	last_row_by_parent = {}
+	next_pending_by_parent = {}
+	dispatch_row_by_parent = {}
 	for detail in details:
 		if detail.get("last_completed_rn") == 1:
 			last_completed_by_parent[detail["parent"]] = detail
-		if detail.get("last_row_rn") == 1:
-			last_row_by_parent[detail["parent"]] = detail
+		if detail.get("next_pending_rn") == 1:
+			next_pending_by_parent[detail["parent"]] = detail
+		if detail.get("dispatch_rn") == 1:
+			dispatch_row_by_parent[detail["parent"]] = detail
 	result = {}
 	for target_id, ta in chosen.items():
 		last_completed = last_completed_by_parent.get(ta["name"])
-		last_row = last_row_by_parent.get(ta["name"])
-		expected_delivery = ta.get("end_date") or (
-			(last_row.get("actual_date") or last_row.get("rescheduled_date")) if last_row else None
+		next_pending = next_pending_by_parent.get(ta["name"])
+		dispatch_row = dispatch_row_by_parent.get(ta["name"])
+		expected_delivery = (
+			(
+				dispatch_row.get("actual_date")
+				or dispatch_row.get("rescheduled_date")
+				or dispatch_row.get("date")
+			)
+			if dispatch_row
+			else None
 		)
 		result[target_id] = {
 			"name": ta["name"],
 			"status": ta.get("status"),
 			"expected_delivery": get_iso_date(expected_delivery),
-			"expected_action": last_row["action"] if last_row else None,
+			"expected_action": dispatch_row["action"] if dispatch_row else None,
+			"next_action": next_pending["action"] if next_pending else None,
 			"last_action": last_completed["action"] if last_completed else None,
 			"last_rescheduled_date": get_iso_date(last_completed.get("rescheduled_date"))
 			if last_completed

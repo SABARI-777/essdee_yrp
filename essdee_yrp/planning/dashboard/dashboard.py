@@ -37,14 +37,13 @@ from essdee_yrp.planning.dashboard.set_quantities import get_order_set_parts_cou
 ZERO_FIGURES = ("planned", "cut", "stitch", "packed", "total", "dispatch", "to_alternative")
 
 
-def get_ta_status(ta_summary, delivery):
-	"""On Time / Delayed comparing T&A expected delivery against PPO delivery date; T&A Not Created when none."""
+def get_ta_status(ta_summary, delivery=None):
+	"""First pending (undated) T&A action, Completed when all actions are dated, or T&A Not Created when none."""
 	if not ta_summary:
 		return "T&A Not Created"
-	expected = ta_summary.get("expected_delivery") or ta_summary.get("last_rescheduled_date")
-	if expected and delivery:
-		return "Delayed" if expected > delivery else "On Time"
-	return ta_summary.get("status") or "In Progress"
+	if ta_summary.get("next_action"):
+		return ta_summary["next_action"]
+	return "Completed"
 
 
 def get_ppo_ta_fields(ta_summary, delivery):
