@@ -519,6 +519,8 @@ const loosePieceEditor = computed(() => workspace.value.loose_piece_editor || {
 	],
 	default_dimensions: { received_type: "Accepted" },
 	locked_dimensions: [],
+	default_attributes: { Stage: "Piece" },
+	locked_attributes: ["Stage"],
 	item_filters: { is_stock_item: 1, disabled: 0, variant_of: ["is", "not set"] },
 })
 function loadLoosePieceSchema(_operation, item) { return getLoosePieceItemSchema(item) }

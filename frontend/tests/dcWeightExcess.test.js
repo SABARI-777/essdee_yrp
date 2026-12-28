@@ -88,12 +88,13 @@ test("DC Completion edits inline without mutating unit rate, preserves secondary
 
 	const composer = readFileSync(new URL("../src/components/stock/StockItemComposer.vue", import.meta.url), "utf8")
 	assert.match(composer, /v-if="inlineEditable"/)
-	assert.match(composer, /props\.purpose !== "DC Completion"/)
+	assert.match(composer, /!\["DC Completion", "GRN Completion"\]\.includes\(props\.purpose\)/)
 
 	const dialog = readFileSync(new URL("../src/departments/fabric-store/FabricStockOperationDialog.vue", import.meta.url), "utf8")
-	assert.match(dialog, /:inline-editable="operation === 'stock_entry' && \(!editor\.protected_completion \|\| isDcCompletion\)"/)
+	assert.match(dialog, /:inline-editable="operation === 'stock_entry' && \(!editor\.protected_completion \|\| isCompletionEntry\)"/)
+	assert.match(dialog, /isGrnCompletion/)
 	assert.match(dialog, /compareDcCompletionGroups/)
-	assert.match(dialog, /second Delivery Challan/)
+	assert.match(dialog, /create a second \{\{ completionSourceLabel \}\}/)
 	assert.doesNotMatch(dialog, /syncDcCompletionRates/)
 	assert.doesNotMatch(dialog, /DcActualReceiptDialog/)
 	assert.doesNotMatch(dialog, /postDcWeightExcess/)

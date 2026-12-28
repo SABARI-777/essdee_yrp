@@ -10,7 +10,7 @@ from yrp.yrp_stock.doctype.yrp_stock_entry.yrp_stock_entry import YRPStockEntry
 
 from essdee_yrp.dc_weight_excess import (
 	QTY_TOLERANCE,
-	post_dc_weight_comment,
+	post_completion_weight_comment,
 	validate_dc_completion_row_secondary,
 )
 from essdee_yrp.secondary_uom.rule import read_secondary_quantities
@@ -56,27 +56,48 @@ class EssdeeYRPStockEntry(YRPStockEntry):
 					item_variant=row.item,
 				)
 
-	def _dc_completion_pending_map(self) -> tuple[dict[str, float], bool]:
-		if self.purpose != "DC Completion" or self.against != "YRP Delivery Challan" or not self.against_id:
+	def _is_adjustable_completion(self) -> bool:
+		return bool(
+			self.against_id
+			and (
+				(self.purpose == "DC Completion" and self.against == "YRP Delivery Challan")
+				or (self.purpose == "GRN Completion" and self.against == "YRP Goods Received Note")
+			)
+		)
+
+	def _completion_pending_map(self) -> tuple[dict[str, float], bool]:
+		if not self._is_adjustable_completion():
 			return {}, False
 		pending_by_row = {}
 		has_adjustment = False
 		for row in self.items:
 			if not row.against_id_detail:
 				continue
-			delivered, ste_done = frappe.db.get_value(
-				"YRP Delivery Challan Item",
-				row.against_id_detail,
-				["delivered_quantity", "ste_delivered_quantity"],
-			) or (0, 0)
-			pending = flt(delivered) - flt(ste_done)
+			if self.purpose == "DC Completion":
+				source_qty, ste_done = frappe.db.get_value(
+					"YRP Delivery Challan Item",
+					row.against_id_detail,
+					["delivered_quantity", "ste_delivered_quantity"],
+				) or (0, 0)
+			else:
+				source_doctype = (
+					row.against
+					if row.against in GRN_ITEM_TABLES
+					else "YRP Goods Received Note Item"
+				)
+				source_qty, ste_done = frappe.db.get_value(
+					source_doctype,
+					row.against_id_detail,
+					["quantity", "ste_received_quantity"],
+				) or (0, 0)
+			pending = flt(source_qty) - flt(ste_done)
 			pending_by_row[row.name] = pending
 			if abs(flt(row.qty) - pending) > 1e-6:
 				has_adjustment = True
 		return pending_by_row, has_adjustment
 
 	def on_submit(self):
-		pending_by_row, has_adjustment = self._dc_completion_pending_map()
+		pending_by_row, has_adjustment = self._completion_pending_map()
 		if not has_adjustment:
 			return super().on_submit()
 
@@ -86,7 +107,9 @@ class EssdeeYRPStockEntry(YRPStockEntry):
 		transit_warehouse = frappe.db.get_single_value("YRP Stock Settings", "transit_warehouse")
 		if not transit_warehouse:
 			frappe.throw(
-				_("Transit Warehouse must be set in YRP Stock Settings for purpose DC Completion.")
+				_("Transit Warehouse must be set in YRP Stock Settings for purpose {0}.").format(
+					self.purpose
+				)
 			)
 
 		dim_fields = [d["fieldname"] for d in get_stock_dimensions()]
@@ -150,8 +173,8 @@ class EssdeeYRPStockEntry(YRPStockEntry):
 				frappe.throw(
 					_(
 						"Row {0}: Valuation rate for {1} must be greater than zero when adjusting "
-						"DC Completion quantity."
-					).format(row.idx, row.item),
+						"{2} quantity."
+					).format(row.idx, row.item, self.purpose),
 					title=_("Positive Valuation Rate Required"),
 				)
 
@@ -244,10 +267,10 @@ class EssdeeYRPStockEntry(YRPStockEntry):
 			self._dc_transit_qty_by_row = None
 
 		if adjustments:
-			post_dc_weight_comment(self.against_id, self.name, adjustments)
+			post_completion_weight_comment(self.against, self.against_id, self.name, adjustments)
 
 	def on_cancel(self):
-		if self.purpose != "DC Completion" or self.against != "YRP Delivery Challan" or not self.against_id:
+		if not self._is_adjustable_completion():
 			return super().on_cancel()
 
 		from yrp.stock.dimensions import get_stock_dimensions
@@ -388,17 +411,38 @@ class EssdeeYRPStockEntry(YRPStockEntry):
 				if row.against in GRN_ITEM_TABLES
 				else "YRP Goods Received Note Item"
 			)
-			received, ste_done = frappe.db.get_value(
+			fields = ["item_variant", "quantity", "ste_received_quantity"]
+			if source_doctype == "YRP Goods Received Note Item":
+				fields.extend(["secondary_quantities", "secondary_uom", "secondary_qty"])
+			grn_row = frappe.db.get_value(
 				source_doctype,
 				row.against_id_detail,
-				["quantity", "ste_received_quantity"],
-			) or (0, 0)
-			pending = flt(received) - flt(ste_done)
-			if flt(row.qty) > pending + 1e-6:
+				fields,
+				as_dict=True,
+			)
+			if not grn_row:
 				frappe.throw(
-					_(
-						"Row {0}: qty {1} exceeds remaining pending {2} on {3} {4}."
-					).format(row.idx, flt(row.qty), pending, source_doctype, row.against_id_detail)
+					_("Row {0}: {1} {2} does not exist.").format(
+						row.idx, source_doctype, row.against_id_detail
+					)
+				)
+			pending = flt(grn_row.quantity) - flt(grn_row.ste_received_quantity)
+			if pending <= 1e-6:
+				frappe.throw(
+					_("Row {0}: {1} {2} has no remaining pending quantity.").format(
+						row.idx, source_doctype, row.against_id_detail
+					)
+				)
+			if flt(row.qty) <= QTY_TOLERANCE:
+				frappe.throw(
+					_("Row {0}: Actual received quantity must be greater than zero.").format(row.idx)
+				)
+			if abs(flt(row.qty) - pending) > 1e-6:
+				validate_dc_completion_row_secondary(
+					grn_row,
+					read_secondary_quantities(row),
+					item_variant=row.item,
+					source_label="GRN",
 				)
 
 	def update_grn_completion(self, cancel=False):
@@ -410,6 +454,7 @@ class EssdeeYRPStockEntry(YRPStockEntry):
 		):
 			return
 
+		transit_map = getattr(self, "_dc_transit_qty_by_row", None) or {}
 		sign = -1 if cancel else 1
 		grn_name = self.against_id
 		grn = frappe.get_doc("YRP Goods Received Note", grn_name, for_update=True)
@@ -431,7 +476,8 @@ class EssdeeYRPStockEntry(YRPStockEntry):
 			grn_item = rows_by_doctype[source_doctype].get(row.against_id_detail)
 			if not grn_item:
 				continue
-			new_val = flt(grn_item.get("ste_received_quantity")) + sign * flt(row.qty)
+			qty_delta = flt(transit_map.get(row.name, flt(row.qty)))
+			new_val = flt(grn_item.get("ste_received_quantity")) + sign * qty_delta
 			frappe.db.set_value(
 				source_doctype,
 				grn_item.name,
@@ -440,7 +486,7 @@ class EssdeeYRPStockEntry(YRPStockEntry):
 				update_modified=False,
 			)
 			grn_item.ste_received_quantity = new_val
-			transferred_delta += sign * flt(row.qty)
+			transferred_delta += sign * qty_delta
 
 		new_ste_transferred = flt(grn.ste_transferred) + transferred_delta
 		total = flt(grn.total_received_quantity) or 0

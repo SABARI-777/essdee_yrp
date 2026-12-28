@@ -1,4 +1,4 @@
-"""Validate and apply inline weight adjustments on DC Completion Stock Entries."""
+"""Validate and apply inline weight/quantity adjustments on Complete Transfer Stock Entries."""
 
 from __future__ import annotations
 
@@ -31,43 +31,68 @@ def _secondary_map(entries, allowed_uoms) -> dict[str, float]:
 	return result
 
 
-def validate_dc_completion_row_secondary(dc_row, actual_secondary, item_variant: str | None = None) -> None:
-	"""Ensure Manage Stock secondary UOM is unchanged when primary weight is edited on DC Completion."""
-	variant = item_variant or (dc_row.get("item_variant") if dc_row else None)
+def validate_dc_completion_row_secondary(
+	source_row,
+	actual_secondary,
+	item_variant: str | None = None,
+	*,
+	source_label: str = "DC",
+) -> None:
+	"""Ensure Manage Stock secondary UOM is unchanged when primary quantity is edited on Completion."""
+	variant = item_variant or (source_row.get("item_variant") if source_row else None)
 	if not variant:
 		return
 	rule = get_variant_secondary_uoms(variant)
 	if not rule.has_mandatory:
 		return
 	allowed = set(rule.mandatory)
-	dc_sec = _secondary_map(read_secondary_quantities(dc_row) if dc_row else [], allowed)
+	source_sec = _secondary_map(read_secondary_quantities(source_row) if source_row else [], allowed)
 	actual_sec = _secondary_map(actual_secondary, allowed)
+	second_doc = "Goods Received Note" if source_label == "GRN" else "Delivery Challan"
 	for uom in allowed:
-		dc_u = dc_sec.get(uom, 0.0)
+		src_u = source_sec.get(uom, 0.0)
 		actual_u = actual_sec.get(uom, 0.0)
-		if actual_u > dc_u + QTY_TOLERANCE:
+		if actual_u > src_u + QTY_TOLERANCE:
 			frappe.throw(
 				_(
-					"{0}: Actual {1} ({2:g}) exceeds DC {1} ({3:g}). "
-					"Create a second Delivery Challan for the extra {1} instead of editing weight."
-				).format(variant, uom, actual_u, dc_u),
-				title=_("Second Delivery Challan Required"),
+					"{0}: Actual {1} ({2:g}) exceeds {3} {1} ({4:g}). "
+					"Create a second {5} for the extra {1} instead of editing quantity."
+				).format(variant, uom, actual_u, source_label, src_u, second_doc),
+				title=_("Second {0} Required").format(second_doc),
 			)
-		if actual_u < dc_u - QTY_TOLERANCE:
+		if actual_u < src_u - QTY_TOLERANCE:
 			frappe.throw(
 				_(
-					"{0}: Actual {1} ({2:g}) is below DC {1} ({3:g}). "
-					"Weight adjustment only applies when secondary UOM quantity is unchanged."
-				).format(variant, uom, actual_u, dc_u),
+					"{0}: Actual {1} ({2:g}) is below {3} {1} ({4:g}). "
+					"Quantity adjustment only applies when secondary UOM quantity is unchanged."
+				).format(variant, uom, actual_u, source_label, src_u),
 				title=_("Secondary UOM Changed"),
 			)
 
 
-def apply_dc_completion_weight_edits(doc, item_details) -> bool:
-	"""Apply edited primary quantities from the Complete Transfer UI onto a draft DC Completion.
+def _source_items_for_completion(doc) -> tuple[dict, str]:
+	against = doc.get("against")
+	against_id = doc.get("against_id")
+	if not against_id:
+		return {}, "DC"
+	if against == "YRP Delivery Challan":
+		dc_doc = frappe.get_doc("YRP Delivery Challan", against_id)
+		return {row.name: row for row in (dc_doc.get("items") or [])}, "DC"
+	if against == "YRP Goods Received Note":
+		grn_doc = frappe.get_doc("YRP Goods Received Note", against_id)
+		items = {row.name: row for row in (grn_doc.get("items") or [])}
+		for row in grn_doc.get("sd_loose_piece_items") or []:
+			items[row.name] = row
+		return items, "GRN"
+	return {}, "DC"
 
-	Only existing rows' ``qty`` may change; rows, items, dimensions, and managed secondary UOMs
-	remain locked to the Delivery Challan. Returns True if any row's ``qty`` was modified.
+
+def apply_completion_weight_edits(doc, item_details) -> bool:
+	"""Apply edited primary quantities from the Complete Transfer UI onto a draft Completion Stock Entry.
+
+	Supports both DC Completion and GRN Completion. Only existing rows' ``qty`` may change; rows, items,
+	dimensions, and managed secondary UOMs remain locked to the source document. Returns True if any
+	row's ``qty`` was modified.
 	"""
 	if not item_details:
 		return False
@@ -82,10 +107,7 @@ def apply_dc_completion_weight_edits(doc, item_details) -> bool:
 		key = (req.get("item"), *(req.get(fn) or "" for fn in dim_fields))
 		by_key.setdefault(key, []).append(req)
 
-	dc_items = {}
-	if doc.get("against") == "YRP Delivery Challan" and doc.get("against_id"):
-		dc_doc = frappe.get_doc("YRP Delivery Challan", doc.against_id)
-		dc_items = {row.name: row for row in (dc_doc.get("items") or [])}
+	source_items, source_label = _source_items_for_completion(doc)
 
 	changed = False
 	for row in doc.get("items") or []:
@@ -102,12 +124,17 @@ def apply_dc_completion_weight_edits(doc, item_details) -> bool:
 				)
 			)
 
-		dc_row = dc_items.get(row.get("against_id_detail"))
+		source_row = source_items.get(row.get("against_id_detail"))
 		actual_sec = req.get("secondary_quantities")
 		if actual_sec is None and req.get("secondary_uom"):
 			actual_sec = [{"uom": req.get("secondary_uom"), "qty": flt(req.get("secondary_qty"))}]
 		if actual_sec is not None:
-			validate_dc_completion_row_secondary(dc_row, actual_sec, item_variant=row.get("item"))
+			validate_dc_completion_row_secondary(
+				source_row,
+				actual_sec,
+				item_variant=row.get("item"),
+				source_label=source_label,
+			)
 
 		if abs(actual_qty - flt(row.get("qty"), QTY_PRECISION)) > QTY_TOLERANCE:
 			row.qty = actual_qty
@@ -119,11 +146,20 @@ def apply_dc_completion_weight_edits(doc, item_details) -> bool:
 	return changed
 
 
-def post_dc_weight_comment(dc_name: str, completion_name: str, adjustments: list[dict]) -> None:
-	"""Record an audit trail comment on the Delivery Challan after a weight-adjusted DC Completion."""
-	if not dc_name or not adjustments:
+apply_dc_completion_weight_edits = apply_completion_weight_edits
+
+
+def post_completion_weight_comment(
+	source_doctype: str,
+	source_name: str,
+	completion_name: str,
+	adjustments: list[dict],
+) -> None:
+	"""Record an audit trail comment on the source DC or GRN after a quantity-adjusted Completion."""
+	if not source_doctype or not source_name or not adjustments:
 		return
-	dc = frappe.get_doc("YRP Delivery Challan", dc_name)
+	source_doc = frappe.get_doc(source_doctype, source_name)
+	qty_heading = "GRN Qty" if source_doctype == "YRP Goods Received Note" else "DC Qty"
 	rows_html = "".join(
 		f"<tr>"
 		f"<td>{escape_html(r['item'])}</td>"
@@ -135,11 +171,16 @@ def post_dc_weight_comment(dc_name: str, completion_name: str, adjustments: list
 		for r in adjustments
 	)
 	link = frappe.utils.get_link_to_form("YRP Stock Entry", completion_name)
-	dc.add_comment(
+	source_doc.add_comment(
 		"Comment",
 		_(
-			"<b>Weight Adjusted</b> on Completion {0}"
-			"<table><tr><th>Item</th><th>DC Qty</th><th>Actual Received</th>"
-			"<th>Rate</th><th>Total Value</th></tr>{1}</table>"
-		).format(link, rows_html),
+			"<b>Quantity Adjusted</b> on Completion {0}"
+			"<table><tr><th>Item</th><th>{1}</th><th>Actual Received</th>"
+			"<th>Rate</th><th>Total Value</th></tr>{2}</table>"
+		).format(link, qty_heading, rows_html),
 	)
+
+
+def post_dc_weight_comment(dc_name: str, completion_name: str, adjustments: list[dict]) -> None:
+	"""Record an audit trail comment on the Delivery Challan after a weight-adjusted DC Completion."""
+	post_completion_weight_comment("YRP Delivery Challan", dc_name, completion_name, adjustments)

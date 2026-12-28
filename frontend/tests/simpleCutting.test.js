@@ -358,11 +358,16 @@ test("GRN workspaces expose Create Loose Piece GRN in the 3-dots menu with Stock
 		assert.match(source, /menuOnly:\s*true/)
 		assert.match(source, /<StockItemComposer/)
 		assert.match(source, /loose_piece_items:\s*clone\(loosePieceGroups\.value\)/)
+		assert.match(source, /default_attributes:\s*\{\s*Stage:\s*"Piece"\s*\}/)
+		assert.match(source, /locked_attributes:\s*\["Stage"\]/)
 		assert.doesNotMatch(source, /loosePieceOpen\.value \|\| loosePieceGroups\.value\.length \? \{ loose_piece_items/)
 		assert.match(source, /create_fg_stock/)
 		assert.match(source, /Create FG Stock/)
 		assert.match(source, /GrnFgStockDialog/)
 	}
+	const composer = readFileSync(new URL("../src/components/stock/StockItemComposer.vue", import.meta.url), "utf8")
+	assert.match(composer, /applyDefaultAttributes/)
+	assert.match(composer, /:disabled="disabled \|\| isAttributeLocked\(dependentAttribute\)"/)
 
 	const { buildFgStockDefaults, buildFgStockPayload, canSaveFgStock, extractGrnFgStockItems } = await import("../src/departments/fabric-store/grnFgStock.js")
 	const itemGroups = [{
@@ -448,6 +453,7 @@ test("Cutter fields filter by cutting unit across Simple Entry, LaySheet and Bul
 	const bulk = readFileSync(new URL("../src/departments/cutting/bulk/BulkSetupEditor.vue", import.meta.url), "utf8")
 	assert.match(simpleEntry, /cutters_by_work_order/)
 	assert.match(simpleEntry, /availableCutters/)
+	assert.doesNotMatch(simpleEntry, /entry\.branch,\s*entry\.department/)
 	assert.match(laysheet, /doctype="SD YRP Cutter" :filters="cutterFilters"/)
 	assert.match(bulk, /doctype="SD YRP Cutter" :filters="cutterFilters"/)
 })

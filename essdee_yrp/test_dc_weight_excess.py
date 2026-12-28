@@ -309,3 +309,87 @@ class TestDcCompletionWeightAndRateAdjustment(UnitTestCase):
 		dc_updates = [call for call in set_value_mock.call_args_list if call.args[0] == "YRP Delivery Challan"]
 		self.assertAlmostEqual(dc_updates[0].args[2]["ste_transferred"], 0.0)
 		self.assertEqual(dc_updates[0].args[2]["transfer_complete"], 0)
+
+	def test_grn_completion_supports_inline_qty_edit_keeps_unit_rate_and_completes_grn(self):
+		grn_row = frappe._dict(
+			name="GRNI-1",
+			item_variant="FABRIC-22",
+			quantity=10.0,
+			ste_received_quantity=0.0,
+			uom="Kg",
+			stock_uom="Kg",
+			conversion_factor=1.0,
+			lot="LOT-1",
+			received_type="Accepted",
+			secondary_quantities='[{"uom":"Roll","qty":1}]',
+		)
+		row = frappe._dict(
+			name="STED-G1",
+			idx=1,
+			item="FABRIC-22",
+			qty=11.0,
+			stock_qty=11.0,
+			uom="Kg",
+			stock_uom="Kg",
+			conversion_factor=1.0,
+			rate=1.0,
+			stock_uom_rate=1.0,
+			amount=11.0,
+			against="YRP Goods Received Note Item",
+			against_id_detail="GRNI-1",
+			lot="LOT-1",
+			received_type="Accepted",
+			secondary_quantities='[{"uom":"Roll","qty":1}]',
+		)
+		doc = EssdeeYRPStockEntry(
+			{
+				"doctype": "YRP Stock Entry",
+				"name": "STE-GRN-COMP-1",
+				"purpose": "GRN Completion",
+				"against": "YRP Goods Received Note",
+				"against_id": "GRN-1",
+				"from_warehouse": "Seed Transit",
+				"to_warehouse": "Main Store",
+				"posting_date": "2026-12-25",
+				"posting_time": "10:00:00",
+			}
+		)
+		doc.items = [row]
+
+		sle_calls = []
+
+		def fake_make_sl_entries(entries, return_details=False, force_inline=False, cancel=False):
+			sle_calls.append(entries)
+			if len(sle_calls) == 1:
+				return {"entries": {"STED-G1": {"sle": "SLE-GOUT-1", "qty": 10.0, "value": 10.0, "rate": 1.0}}}
+			return {"entries": {"STED-G1": {"sle": "SLE-GIN-1", "qty": 11.0, "value": 11.0, "rate": 1.0}}}
+
+		grn_doc = frappe._dict(
+			name="GRN-1",
+			total_received_quantity=10.0,
+			ste_transferred=0.0,
+			items=[grn_row],
+			sd_loose_piece_items=[],
+		)
+		grn_doc.add_comment = MagicMock()
+
+		with (
+			patch.object(frappe.db, "get_value", return_value=(10.0, 0.0)),
+			patch.object(frappe.db, "get_single_value", return_value="Seed Transit"),
+			patch.object(frappe.db, "set_value") as set_value_mock,
+			patch.object(frappe, "get_doc", return_value=grn_doc),
+			patch("yrp.stock.dimensions.get_stock_dimensions", return_value=[{"fieldname": "lot"}, {"fieldname": "received_type"}]),
+			patch("essdee_yrp.overrides.stock_entry.get_job_worker_stock_variant", side_effect=lambda _doc, item: item),
+			patch("yrp.stock.stock_ledger.make_sl_entries", side_effect=fake_make_sl_entries),
+		):
+			doc.on_submit()
+
+		self.assertAlmostEqual(sle_calls[0][0]["qty"], -10.0)
+		self.assertAlmostEqual(sle_calls[1][0]["qty"], 11.0)
+		self.assertAlmostEqual(sle_calls[1][0]["rate"], 1.0, places=6)
+		self.assertAlmostEqual(doc.items[0].amount, 11.0, places=6)
+		grn_updates = [call for call in set_value_mock.call_args_list if call.args[0] == "YRP Goods Received Note"]
+		self.assertEqual(len(grn_updates), 1)
+		self.assertAlmostEqual(grn_updates[0].args[2]["ste_transferred"], 10.0)
+		self.assertEqual(grn_updates[0].args[2]["transfer_complete"], 1)
+		grn_doc.add_comment.assert_called_once()

@@ -21,25 +21,25 @@
 				:update-type="form.update_type"
 				:editor="editor"
 				:read-only="editor.protected_completion"
-				:inline-editable="operation === 'stock_entry' && (!editor.protected_completion || isDcCompletion)"
+				:inline-editable="operation === 'stock_entry' && (!editor.protected_completion || isCompletionEntry)"
 				:schema-loader="loadSchema"
 				:row-preparer="prepareRow"
 			/>
 
-			<template v-if="isDcCompletion">
+			<template v-if="isCompletionEntry">
 				<Message v-if="dcComparison.summary.hasExtraSecondary" severity="warn" :closable="false">
-					<strong>Extra secondary unit entered — create a second Delivery Challan.</strong>
+					<strong>Extra secondary unit entered — create a second {{ completionSourceLabel }}.</strong>
 					<div>{{ dcComparison.summary.extraSecondaryNotes.join(" · ") }}.</div>
 				</Message>
 				<Message v-else-if="dcComparison.summary.hasShortageSecondary" severity="warn" :closable="false">
-					<strong>Secondary UOM quantity cannot be lowered on weight adjustment.</strong>
+					<strong>Secondary UOM quantity cannot be lowered on quantity adjustment.</strong>
 					<div>{{ dcComparison.summary.shortageSecondaryNotes.join(" · ") }}.</div>
 				</Message>
 				<Message v-else-if="dcComparison.summary.hasInvalid" severity="warn" :closable="false">
 					<strong>Actual received quantity must be greater than zero for every item.</strong>
 				</Message>
 				<Message v-else-if="dcComparison.summary.hasPrimaryDifference" severity="info" :closable="false">
-					Weight difference detected (<template v-if="dcComparison.summary.hasPrimaryExcess">+{{ dcComparison.summary.totalExcessQty }} added</template><template v-if="dcComparison.summary.hasPrimaryExcess && dcComparison.summary.hasPrimaryShortage"> · </template><template v-if="dcComparison.summary.hasPrimaryShortage">−{{ dcComparison.summary.totalShortageQty }} reduced</template>): submitting will receive the edited quantity at the same unit rate (secondary UOM unchanged).
+					Quantity difference detected (<template v-if="dcComparison.summary.hasPrimaryExcess">+{{ dcComparison.summary.totalExcessQty }} added</template><template v-if="dcComparison.summary.hasPrimaryExcess && dcComparison.summary.hasPrimaryShortage"> · </template><template v-if="dcComparison.summary.hasPrimaryShortage">−{{ dcComparison.summary.totalShortageQty }} reduced</template>): submitting will receive the edited quantity at the same unit rate (secondary UOM unchanged).
 					<div v-if="dcComparison.summary.amountNotes?.length">{{ dcComparison.summary.amountNotes.join(" · ") }}</div>
 				</Message>
 			</template>
@@ -106,7 +106,10 @@ const editor = ref({ dimensions: [], permissions: {} })
 const itemDetails = ref([])
 const dcBaselineRows = ref([])
 const isDcCompletion = computed(() => Boolean(props.operation === "stock_entry" && form.purpose === "DC Completion" && form.against === "YRP Delivery Challan" && form.against_id))
-const dcComparison = computed(() => (isDcCompletion.value ? compareDcCompletionGroups(dcBaselineRows.value, itemDetails.value) : { rows: [], summary: {} }))
+const isGrnCompletion = computed(() => Boolean(props.operation === "stock_entry" && form.purpose === "GRN Completion" && form.against === "YRP Goods Received Note" && form.against_id))
+const isCompletionEntry = computed(() => isDcCompletion.value || isGrnCompletion.value)
+const completionSourceLabel = computed(() => (isGrnCompletion.value ? "Goods Received Note" : "Delivery Challan"))
+const dcComparison = computed(() => (isCompletionEntry.value ? compareDcCompletionGroups(dcBaselineRows.value, itemDetails.value) : { rows: [], summary: {} }))
 const form = reactive(emptyForm())
 const signature = computed(() => JSON.stringify({ form, itemDetails: itemDetails.value }))
 const dirty = computed(() => !loading.value && signature.value !== cleanSignature.value)
@@ -238,14 +241,14 @@ async function save(submit) {
 		error.value = "Enter a quantity greater than zero for at least one Item."
 		return
 	}
-	if (submit && isDcCompletion.value) {
+	if (submit && isCompletionEntry.value) {
 		const { rows, summary } = dcComparison.value
 		if (summary.hasExtraSecondary) {
-			error.value = `Extra secondary unit entered (${summary.extraSecondaryNotes.join(" · ")}). Create a second Delivery Challan for the extra unit.`
+			error.value = `Extra secondary unit entered (${summary.extraSecondaryNotes.join(" · ")}). Create a second ${completionSourceLabel.value} for the extra unit.`
 			return
 		}
 		if (summary.hasShortageSecondary) {
-			error.value = `Secondary UOM quantity changed (${summary.shortageSecondaryNotes.join(" · ")}). Weight adjustment only applies when secondary UOM quantity is unchanged.`
+			error.value = `Secondary UOM quantity changed (${summary.shortageSecondaryNotes.join(" · ")}). Quantity adjustment only applies when secondary UOM quantity is unchanged.`
 			return
 		}
 		if (rows.some((row) => !(Number(row.actual_qty) > 0))) {

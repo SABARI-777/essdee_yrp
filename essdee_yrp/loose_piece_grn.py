@@ -107,6 +107,8 @@ def get_loose_piece_editor(doc) -> dict:
 		"dimensions": dimensions,
 		"default_dimensions": default_dimensions,
 		"locked_dimensions": [],
+		"default_attributes": {"Stage": "Piece"},
+		"locked_attributes": ["Stage"],
 		"item_filters": {
 			"is_stock_item": 1,
 			"disabled": 0,

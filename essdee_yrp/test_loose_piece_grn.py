@@ -40,6 +40,8 @@ class TestLoosePieceGrn(UnitTestCase):
 		self.assertEqual([d["fieldname"] for d in editor["dimensions"]], ["received_type", "lot"])
 		self.assertEqual(editor["dimensions"][0]["label"], "Accepted Type")
 		self.assertEqual(editor["default_dimensions"], {"received_type": "Accepted", "lot": "LOT-1"})
+		self.assertEqual(editor["default_attributes"], {"Stage": "Piece"})
+		self.assertEqual(editor["locked_attributes"], ["Stage"])
 
 	def test_unpack_and_validate_loose_piece_rows(self):
 		doc = frappe._dict(against="YRP Work Order", against_id="WO-1", lot="LOT-1")
@@ -175,10 +177,25 @@ class TestLoosePieceGrn(UnitTestCase):
 			frappe._dict(idx=1, against="YRP Goods Received Note Item", against_id_detail="GRN-ITEM-1", qty=10),
 			frappe._dict(idx=2, against="SD YRP GRN Loose Piece Item", against_id_detail="LP-ITEM-1", qty=3),
 		]
-		with patch.object(frappe.db, "get_value", side_effect=[(10, 0), (3, 0)]):
+		with patch.object(
+			frappe.db,
+			"get_value",
+			side_effect=[
+				frappe._dict(item_variant="MAIN-V1", quantity=10, ste_received_quantity=0),
+				frappe._dict(item_variant="LP-V1", quantity=3, ste_received_quantity=0),
+			],
+		):
 			ste.validate_grn_completion_pending()
 
-		with patch.object(frappe.db, "get_value", side_effect=[(10, 0), (2, 0)]):
+		# Zero remaining pending on source row is still rejected.
+		with patch.object(
+			frappe.db,
+			"get_value",
+			side_effect=[
+				frappe._dict(item_variant="MAIN-V1", quantity=10, ste_received_quantity=0),
+				frappe._dict(item_variant="LP-V1", quantity=2, ste_received_quantity=2),
+			],
+		):
 			with self.assertRaises(frappe.ValidationError):
 				ste.validate_grn_completion_pending()
 

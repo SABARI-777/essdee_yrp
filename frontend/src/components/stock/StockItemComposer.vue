@@ -56,7 +56,8 @@
 						doctype="Item Attribute Value"
 						:search-handler="(text) => searchAttribute(dependentAttribute, text)"
 						:show-open-button="false"
-						:disabled="disabled"
+						:show-clear="!isAttributeLocked(dependentAttribute)"
+						:disabled="disabled || isAttributeLocked(dependentAttribute)"
 						@update:model-value="setAttribute(dependentAttribute, $event)"
 					/>
 					<LinkField
@@ -70,7 +71,8 @@
 						:create-values="{ attribute_name: attribute }"
 						create-value-field="attribute_value"
 						:show-open-button="false"
-						:disabled="disabled"
+						:show-clear="!isAttributeLocked(attribute)"
+						:disabled="disabled || isAttributeLocked(attribute)"
 						@update:model-value="setAttribute(attribute, $event)"
 					/>
 				</div>
@@ -212,6 +214,29 @@ const lockedDimensions = computed(() => {
 		|| dimensions.value.filter((dimension) => dimension.locked).map((dimension) => dimension.fieldname)
 	return locked
 })
+const defaultAttributes = computed(() => props.editor.default_attributes || {})
+const lockedAttributes = computed(() => props.editor.locked_attributes || [])
+function isAttributeLocked(attribute) {
+	return lockedAttributes.value.includes(attribute) && Boolean(attributeValues[attribute])
+}
+function applyDefaultAttributes({ preserveExisting = false } = {}) {
+	const defaults = defaultAttributes.value || {}
+	if (dependentAttribute.value && defaults[dependentAttribute.value]) {
+		const desired = String(defaults[dependentAttribute.value])
+		if (!preserveExisting || !attributeValues[dependentAttribute.value]) {
+			const stageKeys = Object.keys(itemSchema.value?.dependent_attribute_details?.attr_list || {})
+			const matched = stageKeys.length
+				? stageKeys.find((key) => key.toLowerCase() === desired.toLowerCase()) || ""
+				: desired
+			if (matched) attributeValues[dependentAttribute.value] = matched
+		}
+	}
+	for (const attribute of nonPrimaryAttributes.value) {
+		if (defaults[attribute] && (!preserveExisting || !attributeValues[attribute])) {
+			attributeValues[attribute] = defaults[attribute]
+		}
+	}
+}
 const dependentAttribute = computed(() => itemSchema.value?.dependent_attribute || "")
 const activeStage = computed(() => {
 	if (!dependentAttribute.value) return null
@@ -293,6 +318,7 @@ async function fetchItem() {
 		itemSchema.value = await props.schemaLoader(props.operation, itemName.value)
 		itemName.value = itemSchema.value?.item || itemName.value
 		clearReactive(attributeValues)
+		applyDefaultAttributes()
 		mergeAdditionalParameters()
 		prepareQuantities()
 	} catch (error) {
@@ -320,9 +346,11 @@ function prepareQuantities(existing = null) {
 }
 
 function setAttribute(attribute, value) {
+	if (isAttributeLocked(attribute)) return
 	attributeValues[attribute] = value || ""
 	if (attribute === dependentAttribute.value) {
 		for (const key of Object.keys(attributeValues)) if (key !== attribute) delete attributeValues[key]
+		applyDefaultAttributes({ preserveExisting: true })
 		prepareQuantities()
 	}
 }
@@ -433,6 +461,7 @@ async function editItem(groupIndex, itemIndex) {
 		itemSchema.value = await props.schemaLoader(props.operation, row.name)
 		clearReactive(attributeValues)
 		Object.assign(attributeValues, row.attributes || {})
+		applyDefaultAttributes({ preserveExisting: true })
 		resetEntryValues(row)
 		mergeAdditionalParameters()
 		allowZeroValuation.value = Boolean(row.allow_zero_valuation_rate)
@@ -528,7 +557,7 @@ function applyInlineQty(row, key, qty) {
 	const prevQty = Number(prevCell.qty || 0)
 	if (qty === prevQty && row.values[key]) return
 	const nextCell = { ...prevCell, qty }
-	if (qty !== prevQty && props.purpose !== "DC Completion" && hasSecondaryQuantity(nextCell)) {
+	if (qty !== prevQty && !["DC Completion", "GRN Completion"].includes(props.purpose) && hasSecondaryQuantity(nextCell)) {
 		clearSecondaryQuantities(nextCell)
 	}
 	row.values[key] = nextCell
