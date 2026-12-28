@@ -332,10 +332,11 @@ export function piecePayload(sections) {
 
 /** Accessories as a size grid starting at 0, keeping quantities (and managed secondary quantities) already typed in `previous`. */
 export function accessoryGrid(rows, primary, previous = [], colour = "") {
-	const typed = new Map(gridCells(previous).map((cell) => [`${cell.item_variant}|${cell.set_combination}`, cell]))
+	const cellKey = (cell) => `${cell.item_variant}|${cell.set_combination}|${cell.fabric_type || ""}`
+	const typed = new Map(gridCells(previous).map((cell) => [cellKey(cell), cell]))
 	const sections = quantityGrid(rows, primary, true, colour ? [colour] : [])
 	for (const cell of gridCells(sections)) {
-		const prev = typed.get(`${cell.item_variant}|${cell.set_combination}`)
+		const prev = typed.get(cellKey(cell))
 		cell.qty = prev?.qty ?? 0
 		if (prev?.secondary_quantities && hasManagedSecondaryUom(cell)) {
 			setSecondaryEntries(cell, prev.secondary_quantities)
@@ -350,6 +351,7 @@ export function accessoryPayload(sections) {
 		return {
 			item_variant: cell.item_variant,
 			set_combination: cell.set_combination,
+			...(cell.fabric_type ? { fabric_type: cell.fabric_type } : {}),
 			qty: Number(cell.qty) || 0,
 			...(secondary ? { secondary_quantities: secondary } : {}),
 		}
@@ -367,17 +369,21 @@ export function deliverableGrid(rows, primary, keep = []) {
 	return [...sections.values()].map((section) => {
 		const names = [...new Set(section.rows.flatMap((row) => Object.keys(row.attributes || {})))].filter((name) => name !== primary).sort()
 		const attributes = names.filter((name) => keep.includes(name) || new Set(section.rows.map((row) => row.attributes?.[name] ?? "")).size > 1)
+		const showFabricType = section.rows.some((row) => Boolean(row.fabric_type))
+		const lineAttributes = showFabricType ? [...attributes, "Fabric Type"] : attributes
 		const columns = []
 		const lines = new Map()
 		for (const row of section.rows) {
 			const column = row.attributes?.[primary] || "Qty"
 			if (!columns.includes(column)) columns.push(column)
-			const label = attributes.map((name) => row.attributes?.[name] || "—").join(" · ")
+			const parts = attributes.map((name) => row.attributes?.[name] || "—")
+			if (showFabricType) parts.push(row.fabric_type || "—")
+			const label = parts.join(" · ")
 			if (!lines.has(label)) lines.set(label, { label, cells: {} })
 			const cells = lines.get(label).cells
 			cells[column] = [...(cells[column] || []), row]
 		}
-		return { item: section.item, uom: section.uom, attributes, columns, lines: [...lines.values()] }
+		return { item: section.item, uom: section.uom, attributes: lineAttributes, columns, lines: [...lines.values()] }
 	})
 }
 

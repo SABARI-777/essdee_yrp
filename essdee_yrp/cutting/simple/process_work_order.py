@@ -210,7 +210,7 @@ def get_dc_secondary_quantities(lot_doc, ipd, process, entered_rows, accessories
 			cleaned = extract_managed_secondary_entries(sec, panel["item_variant"])
 			if not cleaned:
 				continue
-			key = (panel["item_variant"], _canonical_json(panel.get("set_combination")))
+			key = (panel["item_variant"], _canonical_json(panel.get("set_combination")), panel.get("fabric_type") or "")
 			existing = secondary.get(key) or []
 			by_uom = {entry["uom"]: flt(entry["qty"], 3) for entry in existing}
 			for entry in cleaned:
@@ -300,19 +300,21 @@ def get_dc_quantities(work_order, lot_doc, ipd, process, entered_rows, accessori
 	for row in get_process_deliverables(lot_doc, ipd, process, entered_rows):
 		if not is_panel(row, ipd):
 			continue
-		key = (row["item_variant"], _canonical_json(row.get("set_combination")))
+		key = (row["item_variant"], _canonical_json(row.get("set_combination")), row.get("fabric_type") or "")
 		entered_panels[key] = entered_panels.get(key, 0) + flt(row["qty"])
 	entered_accessories = {
-		(row.get("item_variant"), _canonical_json(row.get("set_combination"))): flt(row.get("qty"))
+		(row.get("item_variant"), _canonical_json(row.get("set_combination")), row.get("fabric_type") or ""): flt(row.get("qty"))
 		for row in frappe.parse_json(accessories) or []
 	}
 	quantities = {}
 	for row in work_order.deliverables:
-		key = (row.item_variant, _canonical_json(row.get("set_combination")))
+		key = (row.item_variant, _canonical_json(row.get("set_combination")), row.get("fabric_type") or "")
+		fallback_key = (key[0], key[1], "")
 		if is_panel(row, ipd):
-			quantities[key] = min(flt(row.qty), entered_panels.get(key, 0))
-		elif key in entered_accessories:
-			qty = entered_accessories.pop(key)
+			quantities[key] = min(flt(row.qty), entered_panels.get(key, entered_panels.get(fallback_key, 0)))
+		elif key in entered_accessories or (key[2] and fallback_key in entered_accessories):
+			match_key = key if key in entered_accessories else fallback_key
+			qty = entered_accessories.pop(match_key)
 			if qty < 0:
 				frappe.throw(_("Quantity cannot be negative."))
 			quantities[key] = qty

@@ -14,10 +14,20 @@ class TestSimpleWorkOrderDocs(UnitTestCase):
 				[
 					{"item_variant": "Tee-S", "set_combination": "{}", "qty": 5},
 					{"item_variant": "Tee-M", "set_combination": "{}", "qty": 0},
+					{"item_variant": "Cloth-22-White", "set_combination": "{}", "fabric_type": "Open Width", "qty": 12.5},
+					{"item_variant": "Cloth-22-White", "set_combination": "{}", "fabric_type": "Folding", "qty": 3.5},
 				]
 			)
 		)
-		self.assertEqual(q, {("Tee-S", "{}"): 5.0, ("Tee-M", "{}"): 0.0})
+		self.assertEqual(
+			q,
+			{
+				("Tee-S", "{}", ""): 5.0,
+				("Tee-M", "{}", ""): 0.0,
+				("Cloth-22-White", "{}", "Open Width"): 12.5,
+				("Cloth-22-White", "{}", "Folding"): 3.5,
+			},
+		)
 		with self.assertRaisesRegex(frappe.ValidationError, "negative"):
 			docs.build_direct_quantities(json.dumps([{"item_variant": "Tee-S", "qty": -1}]))
 		with self.assertRaisesRegex(frappe.ValidationError, "greater than 0"):
@@ -50,10 +60,49 @@ class TestSimpleWorkOrderDocs(UnitTestCase):
 		self.assertEqual(
 			make_dc.call_args.args[2],
 			{
-				("Tee-Cut-S-Front", "{}"): 4.0,
-				("Tee-Cut-S-Back", "{}"): 4.0,
-				("Tape-S", "{}"): 2.0,
+				("Tee-Cut-S-Front", "{}", ""): 4.0,
+				("Tee-Cut-S-Back", "{}", ""): 4.0,
+				("Tape-S", "{}", ""): 2.0,
 			},
+		)
+
+	def test_create_work_order_dc_preserves_fabric_type_for_cloth_deliverables(self):
+		from essdee_yrp.cutting.compacting.add_lot import make_delivery_challan
+
+		wo = frappe._dict(name="WO-CUT-1", lot="LOT-1", process_name="Cutting", docstatus=1, open_status="Open")
+		dc_defaults = {
+			"items": [
+				{"item_variant": "Cloth-22-White", "set_combination": "{}", "fabric_type": "Open Width", "pending_quantity": 20.0},
+				{"item_variant": "Cloth-22-White", "set_combination": "{}", "fabric_type": "Folding", "pending_quantity": 5.0},
+			]
+		}
+		with (
+			patch.object(docs, "check_simple_user"),
+			patch.object(docs.frappe, "has_permission", return_value=True),
+			patch.object(docs.frappe.db, "exists", return_value=True),
+			patch.object(docs, "_get_open_work_order", return_value=wo),
+			patch.object(docs, "get_lot_and_ipd", return_value=(frappe._dict(name="LOT-1"), frappe._dict(item="Tee"))),
+			patch("essdee_yrp.work_order_actions.get_delivery_challan_defaults", return_value=dc_defaults),
+			patch("essdee_yrp.cutting.compacting.add_lot.get_single_location_options", return_value={"warehouse": "WH-1", "address": "ADDR-1"}),
+			patch("essdee_yrp.cutting.compacting.add_lot.group_items_for_ui", side_effect=lambda rows, _dt: rows),
+			patch("essdee_yrp.fabric_store.documents.delivery_challan.save_delivery_challan", return_value={"record": {"name": "DC-CLOTH-1"}}) as save_dc,
+			patch.object(docs, "make_delivery_challan", side_effect=make_delivery_challan),
+		):
+			result = docs.create_work_order_dc(
+				"WO-CUT-1",
+				"Unit A",
+				items=json.dumps(
+					[
+						{"item_variant": "Cloth-22-White", "set_combination": "{}", "fabric_type": "Open Width", "qty": 15.0},
+						{"item_variant": "Cloth-22-White", "set_combination": "{}", "fabric_type": "Folding", "qty": 4.0},
+					]
+				),
+			)
+		self.assertEqual(result["delivery_challan"], "DC-CLOTH-1")
+		saved_rows = save_dc.call_args.args[0]["item_details"]
+		self.assertEqual(
+			[(r["item_variant"], r["fabric_type"], r["delivered_quantity"]) for r in saved_rows],
+			[("Cloth-22-White", "Open Width", 15.0), ("Cloth-22-White", "Folding", 4.0)],
 		)
 
 	def test_create_work_order_grn_creates_draft_with_entered_receivables(self):

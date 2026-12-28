@@ -110,6 +110,20 @@ test("pieces start at their balance on a colour × size grid and send their lot 
 	assert.deepEqual(piecePayload([tee]), [{ source_row: "r1", qty: 15 }, { source_row: "r2", qty: 30 }, { source_row: "r3", qty: 20 }])
 	const [tape] = quantityGrid([{ item: "Tape", item_variant: "Tape-S", set_combination: "{}", uom: "Meter", attributes: { Size: "S" }, required_qty: 30 }], "Size")
 	assert.deepEqual(accessoryPayload([tape]), [{ item_variant: "Tape-S", set_combination: "{}", qty: 30 }])
+	const [cloth] = quantityGrid(
+		[
+			{ item: "Cloth", item_variant: "Cloth-22-White", set_combination: "{}", fabric_type: "Open Width", uom: "Kg", attributes: { Colour: "White", Dia: "22" }, required_qty: 20 },
+			{ item: "Cloth", item_variant: "Cloth-22-White", set_combination: "{}", fabric_type: "Folding", uom: "Kg", attributes: { Colour: "White", Dia: "22" }, required_qty: 5 },
+		],
+		"Size",
+		false,
+		["Colour"],
+	)
+	assert.deepEqual(cloth.lines.map((line) => line.label), ["White · Open Width", "White · Folding"])
+	assert.deepEqual(accessoryPayload([cloth]), [
+		{ item_variant: "Cloth-22-White", set_combination: "{}", fabric_type: "Open Width", qty: 20 },
+		{ item_variant: "Cloth-22-White", set_combination: "{}", fabric_type: "Folding", qty: 5 },
+	])
 	const { accessoryGrid } = await import("../src/departments/cutting/simple/simpleCutting.js")
 	const tapeRow = { item: "Tape", item_variant: "Tape-S", set_combination: "{}", uom: "Meter", attributes: { Size: "S" }, required_qty: 30 }
 	const [fresh] = accessoryGrid([tapeRow], "Size")

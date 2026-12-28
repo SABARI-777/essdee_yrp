@@ -103,9 +103,17 @@ def compute_wo_pending_pieces(wo, lot_doc, ipd, pending_by_key, from_warehouse=N
 	return rows
 
 
+def _row_key(row):
+	return (
+		row.get("item_variant"),
+		_canonical_json(row.get("set_combination")),
+		row.get("fabric_type") or "",
+	)
+
+
 def _wo_accessory_popup_rows(wo, lot_doc, ipd, piece_rows, entered_pieces=None):
 	wo_accessory_keys = {
-		(row.item_variant, _canonical_json(row.get("set_combination")))
+		_row_key(row)
 		for row in (wo.deliverables or [])
 		if not is_panel(row, ipd)
 	}
@@ -128,14 +136,14 @@ def _wo_accessory_popup_rows(wo, lot_doc, ipd, piece_rows, entered_pieces=None):
 		for row in get_process_deliverables(lot_doc, ipd, wo.process_name, calc_rows):
 			if is_panel(row, ipd):
 				continue
-			key = (row["item_variant"], _canonical_json(row.get("set_combination")))
+			key = _row_key(row)
 			required_by_key[key] = required_by_key.get(key, 0.0) + flt(row.get("qty"))
 	rows = []
 	seen = set()
 	for row in wo.deliverables or []:
 		if is_panel(row, ipd):
 			continue
-		key = (row.item_variant, _canonical_json(row.get("set_combination")))
+		key = _row_key(row)
 		if key in seen:
 			continue
 		seen.add(key)
@@ -145,6 +153,7 @@ def _wo_accessory_popup_rows(wo, lot_doc, ipd, piece_rows, entered_pieces=None):
 				"item_variant": row.item_variant,
 				"qty": qty,
 				"set_combination": row.get("set_combination"),
+				"fabric_type": row.get("fabric_type") or "",
 				"uom": row.uom,
 			}
 		)
@@ -190,6 +199,7 @@ def get_work_order_dc_preview(work_order, pieces=None):
 				"item_variant": row.get("item_variant"),
 				"qty": max(0.0, flt(row.get("pending_quantity"))),
 				"set_combination": row.get("set_combination"),
+				"fabric_type": row.get("fabric_type") or "",
 				"uom": row.get("uom"),
 			}
 			for row in (dc_defaults.get("items") or [])
@@ -211,13 +221,13 @@ def get_work_order_dc_preview(work_order, pieces=None):
 
 
 def build_direct_quantities(rows):
-	"""Parse `[{item_variant, set_combination, qty}]` into `{(item_variant, set_combination): qty}`."""
+	"""Parse `[{item_variant, set_combination, fabric_type, qty}]` into `{(item_variant, set_combination, fabric_type): qty}`."""
 	quantities = {}
 	for row in frappe.parse_json(rows) or []:
 		qty = flt(row.get("qty"))
 		if qty < 0:
 			frappe.throw(_("Quantity cannot be negative."))
-		key = (row.get("item_variant"), _canonical_json(row.get("set_combination")))
+		key = _row_key(row)
 		quantities[key] = quantities.get(key, 0.0) + qty
 	if not any(qty > 0 for qty in quantities.values()):
 		frappe.throw(_("Enter a quantity greater than 0 for at least one item."))
@@ -255,14 +265,14 @@ def create_work_order_dc(work_order, from_location, pieces=None, accessories=Non
 			for row in get_process_deliverables(lot_doc, ipd, wo.process_name, entered_pieces):
 				if not is_panel(row, ipd):
 					continue
-				key = (row["item_variant"], _canonical_json(row.get("set_combination")))
+				key = _row_key(row)
 				quantities[key] = quantities.get(key, 0.0) + flt(row["qty"])
 		for row in frappe.parse_json(accessories) or []:
 			qty = flt(row.get("qty"))
 			if qty < 0:
 				frappe.throw(_("Quantity cannot be negative."))
 			if qty > 0:
-				key = (row.get("item_variant"), _canonical_json(row.get("set_combination")))
+				key = _row_key(row)
 				quantities[key] = quantities.get(key, 0.0) + qty
 		if not any(qty > 0 for qty in quantities.values()):
 			frappe.throw(_("Enter a quantity greater than 0 for at least one size or accessory."))
@@ -298,6 +308,7 @@ def get_work_order_grn_preview(work_order, delivery_challan=None):
 			"item_variant": row["item_variant"],
 			"item": frappe.get_cached_value("Item", row["item_variant"], "variant_of") or row["item_variant"],
 			"attributes": get_variant_attr_details(row["item_variant"]),
+			"fabric_type": row.get("fabric_type") or "",
 			"set_combination": _canonical_json(row.get("set_combination")),
 			"required_qty": max(0.0, flt(row.get("pending_quantity"), 3)),
 			"uom": row.get("uom") or "",
@@ -341,11 +352,20 @@ def create_work_order_grn(work_order, delivery_location, receivables, delivery_c
 	rows = defaults.get("items") or []
 	unmatched = dict(entered)
 	for row in rows:
-		key = (row.get("item_variant"), _canonical_json(row.get("set_combination")))
-		qty = unmatched.pop(key, 0.0)
+		key = _row_key(row)
+		fallback_key = (key[0], key[1], "")
+		if key in unmatched:
+			qty = unmatched.pop(key, 0.0)
+			sec_key = key
+		elif key[2] and fallback_key in unmatched:
+			qty = unmatched.pop(fallback_key, 0.0)
+			sec_key = fallback_key
+		else:
+			qty = 0.0
+			sec_key = key if key in secondary_map else fallback_key
 		row["quantity"] = qty
-		if qty > 0 and key in secondary_map:
-			apply_managed_secondary_to_row(row, secondary_map[key], row.get("item_variant"))
+		if qty > 0 and sec_key in secondary_map:
+			apply_managed_secondary_to_row(row, secondary_map[sec_key], row.get("item_variant"))
 	if any(unmatched.values()):
 		frappe.throw(_("The Work Order's receivables changed. Close the popup and open it again."))
 
