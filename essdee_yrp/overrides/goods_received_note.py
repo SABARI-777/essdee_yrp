@@ -338,7 +338,11 @@ class EssdeeGoodsReceivedNote(GoodsReceivedNote):
 			from essdee_yrp.fabric_grn import load_submitted_consumption_plan
 
 			self.flags.essdee_mapped_consumption = load_submitted_consumption_plan(self)
-		return super().before_cancel()
+		result = super().before_cancel()
+		from essdee_yrp.grn_fg_stock import cancel_fg_stock_entry_for_grn
+
+		cancel_fg_stock_entry_for_grn(self)
+		return result
 
 	def on_submit(self):
 		plan = self.flags.get("essdee_mapped_consumption")
@@ -372,9 +376,6 @@ class EssdeeGoodsReceivedNote(GoodsReceivedNote):
 				kwargs["work_order_doc"] = self.flags.cloth_execution_locked_work_order
 			apply_work_order_stock_update(self.against_id, plan, **kwargs)
 		self._enqueue_repost_if_mapped()
-		from essdee_yrp.grn_fg_stock import cancel_fg_stock_entry_for_grn
-
-		cancel_fg_stock_entry_for_grn(self)
 
 	def validate_has_received_quantity(self):
 		if self.docstatus == 1 and not (
