@@ -88,7 +88,8 @@ test("DC Completion edits inline without mutating unit rate, preserves secondary
 
 	const composer = readFileSync(new URL("../src/components/stock/StockItemComposer.vue", import.meta.url), "utf8")
 	assert.match(composer, /v-if="inlineEditable"/)
-	assert.match(composer, /!\["DC Completion", "GRN Completion"\]\.includes\(props\.purpose\)/)
+	assert.match(composer, /isCompletionPurpose = computed\(\(\) => \["DC Completion", "GRN Completion"\]\.includes\(props\.purpose\)\)/)
+	assert.match(composer, /!isCompletionPurpose\.value/)
 
 	const dialog = readFileSync(new URL("../src/departments/fabric-store/FabricStockOperationDialog.vue", import.meta.url), "utf8")
 	assert.match(dialog, /:inline-editable="operation === 'stock_entry' && \(!editor\.protected_completion \|\| isCompletionEntry\)"/)
