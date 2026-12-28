@@ -50,7 +50,11 @@
 							<td class="pd-ps-item" :title="row.item">{{ row.item }}</td>
 							<td><LotStatusPill :status="row.ppoStatus" /></td>
 							<td><LotStatusPill :status="row.status" /></td>
-							<td class="pd-number">{{ formatQuantity(row.ppo_qty) }}</td>
+							<td class="pd-number">
+								<template v-if="row.ppo_qty != null">{{ formatQuantity(row.ppo_qty) }}</template>
+								<template v-else-if="dashboard?.ppos?.[row.ppo]?.boxes">{{ formatQuantity(dashboard.ppos[row.ppo].boxes) }}<small class="pd-sub">boxes</small></template>
+								<span v-else class="pd-muted">—</span>
+							</td>
 							<td class="pd-number">{{ formatQuantity(row.qty) }}</td>
 							<td v-for="process in processes" :key="process.name" :data-cell="process.name" @mouseenter="card?.show($event.currentTarget, row, process.name)" @mouseleave="card?.scheduleHide()" @focusin="card?.show($event.currentTarget, row, process.name)" @focusout="card?.scheduleHide()">
 								<span v-if="views[index][process.name].tone === 'none'" class="pd-muted">{{ NOT_IN_IPD }}</span>

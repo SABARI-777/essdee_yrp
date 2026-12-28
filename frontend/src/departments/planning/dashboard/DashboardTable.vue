@@ -105,8 +105,14 @@
 							</td>
 						</template>
 						<template v-else-if="isStageView">
-							<td v-if="showProcessTotals" class="pd-number" data-col="process_delivered">{{ formatQuantity(row.process_delivered, row.process_delivered_uom === "Kg") }}<small v-if="row.process_delivered && row.process_delivered_uom" class="pd-sub">{{ row.process_delivered_uom }}</small></td>
-							<td v-if="showProcessTotals" class="pd-number" data-col="process_received">{{ formatQuantity(row.process_received, row.process_received_uom === "Kg") }}<small v-if="row.process_received && row.process_received_uom" class="pd-sub">{{ row.process_received_uom }}</small></td>
+							<td v-if="showProcessTotals" class="pd-number" data-col="process_delivered">
+								<template v-if="row.process_delivered != null">{{ formatQuantity(row.process_delivered, row.process_delivered_uom === "Kg") }}<small v-if="row.process_delivered && row.process_delivered_uom" class="pd-sub">{{ row.process_delivered_uom }}</small></template>
+								<span v-else class="pd-muted" title="Mixed units across grouped lots">—</span>
+							</td>
+							<td v-if="showProcessTotals" class="pd-number" data-col="process_received">
+								<template v-if="row.process_received != null">{{ formatQuantity(row.process_received, row.process_received_uom === "Kg") }}<small v-if="row.process_received && row.process_received_uom" class="pd-sub">{{ row.process_received_uom }}</small></template>
+								<span v-else class="pd-muted" title="Mixed units across grouped lots">—</span>
+							</td>
 							<td v-if="showCut" class="pd-number" data-col="cut">{{ formatQuantity(row.cut) }}</td>
 							<td v-if="showStitch" class="pd-number" data-col="stitch">{{ formatQuantity(row.stitch) }}</td>
 							<td v-if="showPacked" class="pd-number" data-col="dispatch">{{ formatQuantity(row.packed) }} / {{ formatQuantity(row.dispatch) }}<small v-if="row.to_alternative" class="pd-sub" data-to-alternative>+{{ formatQuantity(row.to_alternative) }} to alternative</small></td>
@@ -137,8 +143,14 @@
 							<td v-if="showBalance" class="pd-number" data-col="balance"><span class="pd-muted">—</span></td>
 						</template>
 						<template v-else>
-							<td v-if="showProcessTotals" class="pd-number" data-col="process_delivered">{{ formatQuantity(row.process_delivered, row.process_delivered_uom === "Kg") }}<small v-if="row.process_delivered && row.process_delivered_uom" class="pd-sub">{{ row.process_delivered_uom }}</small></td>
-							<td v-if="showProcessTotals" class="pd-number" data-col="process_received">{{ formatQuantity(row.process_received, row.process_received_uom === "Kg") }}<small v-if="row.process_received && row.process_received_uom" class="pd-sub">{{ row.process_received_uom }}</small></td>
+							<td v-if="showProcessTotals" class="pd-number" data-col="process_delivered">
+								<template v-if="row.process_delivered != null">{{ formatQuantity(row.process_delivered, row.process_delivered_uom === "Kg") }}<small v-if="row.process_delivered && row.process_delivered_uom" class="pd-sub">{{ row.process_delivered_uom }}</small></template>
+								<span v-else class="pd-muted" title="Mixed units across grouped lots">—</span>
+							</td>
+							<td v-if="showProcessTotals" class="pd-number" data-col="process_received">
+								<template v-if="row.process_received != null">{{ formatQuantity(row.process_received, row.process_received_uom === "Kg") }}<small v-if="row.process_received && row.process_received_uom" class="pd-sub">{{ row.process_received_uom }}</small></template>
+								<span v-else class="pd-muted" title="Mixed units across grouped lots">—</span>
+							</td>
 							<td class="pd-number" data-col="cut">{{ formatQuantity(row.cut) }}</td>
 							<td class="pd-number" data-col="stitch">{{ formatQuantity(row.stitch) }}</td>
 							<td class="pd-number" data-col="dispatch">{{ formatQuantity(row.packed) }} / {{ formatQuantity(row.dispatch) }}<small v-if="row.to_alternative" class="pd-sub" data-to-alternative>+{{ formatQuantity(row.to_alternative) }} to alternative</small></td>

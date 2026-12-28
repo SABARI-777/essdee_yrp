@@ -314,3 +314,48 @@ test("print totals include unlinked PPO quantities in PPO/Lot Qty for mixed and 
 	})
 	assert.match(unlinkedOnlyHtml, /data-print-total[\s\S]*1,200 \/ —/)
 })
+
+test("mixed Kg and pcs process totals render dash in grouped rows and print totals without summing across units", async () => {
+	const { groupDashboardRows } = await import("../src/departments/planning/dashboard/dashboardRows.js")
+	const mixedGrouped = groupDashboardRows([
+		{
+			ppo: "PPO-M1", lot: "LOT-A", item: "Vest", status: "Knitting", status_rank: 201,
+			process_delivered: 50, process_delivered_uom: "Kg", process_received: 40, process_received_uom: "Kg",
+			ppo_qty: 500, qty: 500, cut: 0, stitch: 0, packed: 0, dispatch: 0, balance: 500,
+		},
+		{
+			ppo: "PPO-M1", lot: "LOT-B", item: "Vest", status: "In sewing", status_rank: 500,
+			process_delivered: 300, process_delivered_uom: "pcs", process_received: 200, process_received_uom: "pcs",
+			ppo_qty: 500, qty: 500, cut: 400, stitch: 200, packed: 0, dispatch: 0, balance: 500,
+		},
+	])
+	assert.equal(mixedGrouped[0].process_delivered, null)
+	assert.equal(mixedGrouped[0].process_received, null)
+	assert.equal(mixedGrouped[0].process_delivered_uom, null)
+	assert.equal(mixedGrouped[0].process_received_uom, null)
+
+	const singleUnitRow = {
+		ppo: "PPO-M2", lot: "LOT-C", item: "Vest", status: "In sewing",
+		process_delivered: 200, process_delivered_uom: "pcs", process_received: 150, process_received_uom: "pcs",
+		ppo_qty: 500, qty: 500,
+	}
+	const html = buildDashboardPrintHtml({
+		rows: [mixedGrouped[0], singleUnitRow],
+		columns: [
+			{ key: "ppo", label: "PPO" },
+			{ key: "lot", label: "Lot" },
+			{ key: "item", label: "Item" },
+			{ key: "process_delivered", label: "Total Delivered" },
+			{ key: "process_received", label: "Total Received" },
+		],
+		selectedKeys: ["ppo", "lot", "item", "process_delivered", "process_received"],
+	})
+	assert.match(html, /data-print-total[\s\S]*data-print-col="process_delivered">[^<]*<span class="pd-print__line">—<\/span>/)
+	assert.match(html, /data-print-total[\s\S]*data-print-col="process_received">[^<]*<span class="pd-print__line">—<\/span>/)
+
+	const { dashboardCsv } = await import("../src/departments/planning/dashboard/dashboardRows.js")
+	const defaultCsv = dashboardCsv([mixedGrouped[0]], true, {}, "default", { showProcessTotals: true })
+	const dataLine = defaultCsv.split("\n")[1]
+	// Total Delivered and Total Received columns (after Delivery & T&A Resc Date) must be blank, not 0
+	assert.match(dataLine, /PPO-M1,"LOT-A, LOT-B",Vest,,Knitting,1000,1000,,,,,400,200,0,0,0,/)
+})

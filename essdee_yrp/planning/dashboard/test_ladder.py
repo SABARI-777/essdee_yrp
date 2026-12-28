@@ -767,6 +767,105 @@ class TestSetPieces(TestCase):
 		):
 			self.assertEqual(pack_metrics.get_received("LOT-S3", pack_orders), 500.0)
 
+	def test_lot_processes_and_process_detail_scale_whole_set_work_order_rows_and_tracking_preserves_none_ppo_qty(self):
+		lot_row = {
+			"name": "LOT-S4",
+			"production_order": "PPO-S4",
+			"item": "NIGHT-SUIT",
+			"production_detail": "IPD-SET-1",
+			"packing_combo": 5,
+			"total_order_quantity": 1000,
+		}
+		wo_sew = {
+			"name": "WO-SEW-WHOLE",
+			"lot": "LOT-S4",
+			"item": "NIGHT-SUIT",
+			"process_name": "Stitching",
+			"supplier": "Sewing-1",
+			"supplier_name": "Sewing-1",
+			"status": "Partially Received",
+			"includes_packing": 0,
+			"is_rework": 0,
+		}
+		sets = SetQuantities({"LOT-S4": lot_row}, [wo_sew])
+		sets.__dict__.update(
+			info_by_lot={"LOT-S4": {"part_attribute": "Part", "size_attribute": "Size", "parts_count": 2}},
+			planned_rows={"WO-SEW-WHOLE": [("SET-RED-S", self.RED, 500)]},
+			delivered_rows={"WO-SEW-WHOLE": [("SET-RED-S", self.RED, 500)]},
+			received_rows={"WO-SEW-WHOLE": [("SET-RED-S", self.RED, 480)]},
+			variant_attributes=self.ATTRIBUTES,
+		)
+		metrics = LotMetrics([lot_row], sewing_processes=["Stitching"])
+		metrics.__dict__.update(
+			orders=[wo_sew],
+			sets=sets,
+			item_totals={"WO-SEW-WHOLE": {"planned": 500, "delivered": 500, "received": 480}},
+		)
+		processes = LotProcesses(metrics)
+		processes.__dict__.update(first_dc={}, last_grn={}, deliverables={}, receivables={}, packed={})
+		wo_row = processes.get_work_order_row(wo_sew, "item")
+		self.assertEqual((wo_row["planned"], wo_row["delivered"], wo_row["received"]), (1000.0, 1000.0, 960.0))
+
+		# Process Detail scales whole-set items for both grid and packing.delivered
+		fake_data = SimpleNamespace(
+			doc=SimpleNamespace(name="LOT-S4", production_detail="IPD-SET-1"),
+			ipd=SimpleNamespace(name="IPD-SET-1"),
+			parts=2,
+			calculated_items=[
+				{
+					"parent": "WO-PACK-WHOLE",
+					"item_variant": "SET-RED-S",
+					"quantity": 500,
+					"delivered_quantity": 400,
+					"received_qty": 350,
+				}
+			],
+			attributes=lambda _variants: self.ATTRIBUTES,
+			size_of=lambda _attrs: (lambda variant: self.ATTRIBUTES[variant]["Size"]),
+			packing=lambda _names: {
+				"planned": {"S": 500.0},
+				"delivered": {"S": 400.0},
+				"received": {"S": 350.0},
+				"dispatch": {"S": 300.0},
+				"finishing_plans": ["FP-1"],
+			},
+		)
+		with (
+			patch.object(
+				process_detail,
+				"get_set_ipd_info",
+				return_value={"IPD-SET-1": {"part_attribute": "Part", "size_attribute": "Size", "parts_count": 2}},
+			),
+			patch.object(process_detail, "get_alternative_sizes", return_value=[]),
+		):
+			packed = process_detail.get_packing(fake_data, {"WO-PACK-WHOLE"})
+		self.assertEqual(packed["planned"], {"S": 1000.0})
+		self.assertEqual(packed["delivered"], {"S": 800.0})
+		self.assertEqual(packed["received"], {"S": 700.0})
+		self.assertEqual(packed["dispatch"], {"S": 600.0})
+
+		# PPO Tracking preserves None ppo_qty and None balance when PPO has no pcs/box conversion
+		fake_procs = SimpleNamespace(get_processes=lambda _lot: [])
+		tracking_row = tracking.get_lot_row(
+			lot_row,
+			{"PPO-S4": {"delivery": "2027-01-20", "lot_shares": {"LOT-S4": None}}},
+			{
+				"qty": 1000.0,
+				"is_set": True,
+				"status": "In sewing",
+				"planned": 1000.0,
+				"order_cut": 900.0,
+				"cut": 900.0,
+				"total": 900.0,
+				"dispatch": 200.0,
+				"to_alternative": 0.0,
+				"alternatives": [],
+			},
+			fake_procs,
+		)
+		self.assertIsNone(tracking_row["ppo_qty"])
+		self.assertIsNone(tracking_row["balance"])
+
 
 class TestPpoQuantity(TestCase):
 	"""PPO pieces split over its lots by the boxes each took, so lot shares add up to the PPO."""

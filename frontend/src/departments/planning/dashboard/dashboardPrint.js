@@ -335,6 +335,7 @@ export function formatPrintCell(row, key, { ppos = {}, tableMode = "default", is
 			return text ? { lines: [text], isNowrap: true } : { lines: ["—"], isMuted: true }
 		}
 		case "process_delivered":
+			if (row.process_delivered == null) return { lines: ["—"], isMuted: true, isNumber: true }
 			return {
 				lines: [formatQuantity(row.process_delivered, row.process_delivered_uom === "Kg")],
 				sub: row.process_delivered && row.process_delivered_uom ? row.process_delivered_uom : "",
@@ -342,6 +343,7 @@ export function formatPrintCell(row, key, { ppos = {}, tableMode = "default", is
 				isNumber: true,
 			}
 		case "process_received":
+			if (row.process_received == null) return { lines: ["—"], isMuted: true, isNumber: true }
 			return {
 				lines: [formatQuantity(row.process_received, row.process_received_uom === "Kg")],
 				sub: row.process_received && row.process_received_uom ? row.process_received_uom : "",
@@ -388,7 +390,8 @@ function sumField(rows, pick) {
 }
 
 function uniqueProcessUom(rows, qtyField, uomField) {
-	const uoms = [...new Set(rows.filter((row) => Number(row[qtyField])).map((row) => row[uomField]).filter(Boolean))]
+	if (rows.some((row) => row[qtyField] === null)) return null
+	const uoms = [...new Set(rows.filter((row) => Number(row[qtyField]) || row[uomField]).map((row) => row[uomField]).filter(Boolean))]
 	return uoms.length <= 1 ? (uoms[0] || "") : null
 }
 

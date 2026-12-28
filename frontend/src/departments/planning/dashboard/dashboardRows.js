@@ -348,23 +348,28 @@ export function groupDashboardRows(rows) {
 		const behindLots = lots.filter((row) => row.status === status)
 		const nullableFields = new Set(["ppo_qty", "balance"])
 		const sums = Object.fromEntries(
-			[...SUMMED_FIELDS, "to_alternative", "process_delivered", "process_received"].map((field) => [
+			[...SUMMED_FIELDS, "to_alternative"].map((field) => [
 				field,
 				nullableFields.has(field) && lots.every((row) => row[field] == null) ? null : sum(lots, (row) => row[field]),
 			]),
 		)
-		const uniqueUom = (field) => {
-			const uoms = [...new Set(lots.map((row) => row[field]).filter(Boolean))]
-			return uoms.length === 1 ? uoms[0] : null
+		const processTotal = (qtyField, uomField) => {
+			const uoms = [...new Set(lots.filter((row) => Number(row[qtyField]) || row[uomField]).map((row) => row[uomField]).filter(Boolean))]
+			if (uoms.length > 1) return { qty: null, uom: null }
+			return { qty: sum(lots, (row) => row[qtyField]), uom: uoms[0] || null }
 		}
+		const deliveredTotal = processTotal("process_delivered", "process_delivered_uom")
+		const receivedTotal = processTotal("process_received", "process_received_uom")
 		const worstTa = lots.reduce(
 			(best, row) => ((TA_STATUS_RANK[row.ta_status] ?? 99) < (TA_STATUS_RANK[best.ta_status] ?? 99) ? row : best),
 			lots[0],
 		)
 		return {
 			ppo, isGroup: true, lots, items, mix, status, status_rank, previous_stage: groupedPreviousStage(behind, behindLots), ...sums,
-			process_delivered_uom: uniqueUom("process_delivered_uom"),
-			process_received_uom: uniqueUom("process_received_uom"),
+			process_delivered: deliveredTotal.qty,
+			process_received: receivedTotal.qty,
+			process_delivered_uom: deliveredTotal.uom,
+			process_received_uom: receivedTotal.uom,
 			is_set: lots.some((row) => row.is_set),
 			lot: lots.map((row) => row.lot).filter(Boolean).join(", "),
 			closed_lots: lots.map((row) => row.closed_lots).filter(Boolean).join(", ") || null,
@@ -498,7 +503,7 @@ export function dashboardCsv(rows, grouped, ppos = {}, viewMode = false, options
 			index + 1, row.ppo, row.lot || row.closed_lots || purchaseOrderNames(row), row.item, row.product_category || "", row.status,
 			...(showPreviousStage ? [row.previous_stage || ""] : []),
 			row.ppo_qty ?? "", row.qty, ...dateValues(row),
-			...(showProcessTotals ? [row.process_delivered || 0, row.process_received || 0] : []),
+			...(showProcessTotals ? [row.process_delivered === null ? "" : (row.process_delivered || 0), row.process_received === null ? "" : (row.process_received || 0)] : []),
 			...(hasCut ? [row.cut] : []),
 			...(hasStitch ? [row.stitch] : []),
 			...(hasPacked ? [row.packed, row.dispatch, row.to_alternative || 0] : []),
@@ -524,7 +529,7 @@ export function dashboardCsv(rows, grouped, ppos = {}, viewMode = false, options
 		index + 1, row.ppo, row.lot || row.closed_lots || purchaseOrderNames(row), row.item, row.product_category || "", row.status,
 		...(showPreviousStage ? [row.previous_stage || ""] : []),
 		row.ppo_qty ?? "", row.qty, ...dateValues(row),
-		...(showProcessTotals ? [row.process_delivered || 0, row.process_received || 0] : []),
+		...(showProcessTotals ? [row.process_delivered === null ? "" : (row.process_delivered || 0), row.process_received === null ? "" : (row.process_received || 0)] : []),
 		row.cut, row.stitch, row.packed, row.dispatch, row.to_alternative || 0,
 		...(showBalance ? [row.balance ?? ""] : []),
 		row.ta_status || "",

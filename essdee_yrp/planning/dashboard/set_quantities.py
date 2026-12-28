@@ -383,28 +383,42 @@ class SetQuantities:
 
 	@cached_property
 	def calculated_rows(self):
-		"""{work order: [(variant, set combination, delivered, received)]} of the set lots' Work Orders."""
+		"""{work order: [(variant, set combination, planned, delivered, received)]} of the set lots' Work Orders."""
 		names = [order["name"] for order in self.orders if self.is_set(order["lot"])]
 		if not names:
 			return {}
 		rows = frappe.get_all(
 			"YRP Work Order Calculated Item",
 			filters={"parent": ["in", names], "parenttype": "YRP Work Order"},
-			fields=["parent", "item_variant", "set_combination", "delivered_quantity", "received_qty"],
+			fields=["parent", "item_variant", "set_combination", "quantity", "delivered_quantity", "received_qty"],
 			limit_page_length=0,
 		)
 		result = defaultdict(list)
 		for row in rows:
 			result[row["parent"]].append(
-				(row["item_variant"], row["set_combination"], row.get("delivered_quantity"), row.get("received_qty"))
+				(
+					row["item_variant"],
+					row["set_combination"],
+					row.get("quantity"),
+					row.get("delivered_quantity"),
+					row.get("received_qty"),
+				)
 			)
 		return result
+
+	@cached_property
+	def planned_rows(self):
+		"""{work order: [(variant, set combination, planned)]} of the set lots' Work Orders."""
+		return {
+			parent: [(variant, comb, planned) for variant, comb, planned, _delivered, _received in rows]
+			for parent, rows in self.calculated_rows.items()
+		}
 
 	@cached_property
 	def received_rows(self):
 		"""{work order: [(variant, set combination, received)]} of the set lots' Work Orders."""
 		return {
-			parent: [(variant, comb, received) for variant, comb, _delivered, received in rows]
+			parent: [(variant, comb, received) for variant, comb, _planned, _delivered, received in rows]
 			for parent, rows in self.calculated_rows.items()
 		}
 
@@ -412,13 +426,14 @@ class SetQuantities:
 	def delivered_rows(self):
 		"""{work order: [(variant, set combination, delivered)]} of the set lots' Work Orders."""
 		return {
-			parent: [(variant, comb, delivered) for variant, comb, delivered, _received in rows]
+			parent: [(variant, comb, delivered) for variant, comb, _planned, delivered, _received in rows]
 			for parent, rows in self.calculated_rows.items()
 		}
 
 	@cached_property
 	def variant_attributes(self):
 		rows = [row for rows in self.order_rows.values() for row in rows]
+		rows += [row for rows in self.planned_rows.values() for row in rows]
 		rows += [row for rows in self.received_rows.values() for row in rows]
 		rows += [row for rows in self.delivered_rows.values() for row in rows]
 		return get_variant_attributes(row[0] for row in rows)
@@ -473,4 +488,9 @@ class SetQuantities:
 	def get_delivered_pieces(self, lot, orders):
 		return self.count_lot_pieces(
 			lot, [row for order in orders for row in self.delivered_rows.get(order["name"], [])]
+		)
+
+	def get_planned_pieces(self, lot, orders):
+		return self.count_lot_pieces(
+			lot, [row for order in orders for row in self.planned_rows.get(order["name"], [])]
 		)

@@ -185,6 +185,14 @@ class LotMetrics:
 			return total + self.sets.get_received_pieces(lot, calc_orders)
 		return total + sum(self.get_order_total(order, "received") for order in calc_orders)
 
+	def get_planned(self, lot, orders):
+		"""Pieces planned on the Work Orders; a set-item lot converts whole-set rows to component pieces."""
+		if not orders:
+			return 0.0
+		if self.sets.is_set(lot) and any(order["name"] in self.sets.planned_rows for order in orders):
+			return self.sets.get_planned_pieces(lot, orders)
+		return sum(self.get_order_total(order, "planned") for order in orders)
+
 	def get_delivered(self, lot, orders):
 		"""Pieces delivered to the Work Orders; a set-item lot converts whole-set rows to component pieces."""
 		if not orders:

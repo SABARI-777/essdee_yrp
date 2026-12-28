@@ -165,7 +165,7 @@ export function trackingCsv(lots, ppos = {}) {
 		const byName = Object.fromEntries(row.processes.map((step) => [step.name, step]))
 		return [
 			row.ppo, figures.boxes ?? "", figures.pieces ?? "", figures.cut, figures.dispatch, figures.balance ?? "",
-			row.lot, row.item, row.status, formatDisplayDate(row.delivery, ""), row.ppo_qty, row.qty, row.cut_pcs, row.dispatch, row.balance,
+			row.lot, row.item, row.status, formatDisplayDate(row.delivery, ""), row.ppo_qty ?? "", row.qty, row.cut_pcs, row.dispatch, row.balance ?? "",
 			...processes.flatMap(([name]) => (byName[name] ? [roundQuantity(byName[name].delivered), roundQuantity(byName[name].received)] : ["", ""])),
 		]
 	})

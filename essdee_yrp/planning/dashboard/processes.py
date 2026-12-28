@@ -107,13 +107,32 @@ class LotProcesses:
 
 	def get_work_order_row(self, order, kind):
 		totals = self.metrics.item_totals.get(order["name"], {})
-		planned, delivered, received = (totals.get(key, 0.0) for key in ("planned", "delivered", "received"))
+		lot = order.get("lot")
 		if kind == "cloth":
 			planned, received = (flt(value) for value in self.receivables.get(order["name"], (0, 0)))
-		if kind in ("cloth", "cutting"):
 			delivered = flt(self.deliverables.get(order["name"], (0, 0))[1])
-		if kind == "packing" and cint(order["includes_packing"]):
-			received = self.packed.get(order["name"], 0.0)
+		else:
+			planned = (
+				self.metrics.get_planned(lot, [order])
+				if lot and hasattr(self.metrics, "get_planned")
+				else totals.get("planned", 0.0)
+			)
+			if kind == "cutting":
+				delivered = flt(self.deliverables.get(order["name"], (0, 0))[1])
+			else:
+				delivered = (
+					self.metrics.get_delivered(lot, [order])
+					if lot and hasattr(self.metrics, "get_delivered")
+					else totals.get("delivered", 0.0)
+				)
+			if kind == "packing" and cint(order["includes_packing"]):
+				received = self.packed.get(order["name"], 0.0)
+			else:
+				received = (
+					self.metrics.get_received(lot, [order])
+					if lot and hasattr(self.metrics, "get_received")
+					else totals.get("received", 0.0)
+				)
 		first_dc, last_grn = (
 			self.first_dc.get(order["name"], (None,))[0],
 			self.last_grn.get(order["name"], (None,))[0],
