@@ -29,6 +29,7 @@ from essdee_yrp.hr.work_entry import (
 	get_finishing_rate_list_capability,
 	get_finishing_work_entry_capability,
 )
+from essdee_yrp.hr.work_entry_report import can_read_finishing_work_entry_report
 from essdee_yrp.planning.reports import inhouse_quantity
 from essdee_yrp.print_registry import get_document_print_formats
 from essdee_yrp.purchase.lot_cut_quantity import get_lot_cut_quantity_capability
@@ -111,9 +112,12 @@ def _permission_flags(
 
 
 def has_report_access() -> bool:
-	return any(
-		all(frappe.has_permission(doctype, ptype=ptype) for doctype, ptype in checks)
-		for _label, checks in REPORTS.values()
+	return (
+		any(
+			all(frappe.has_permission(doctype, ptype=ptype) for doctype, ptype in checks)
+			for _label, checks in REPORTS.values()
+		)
+		or can_read_finishing_work_entry_report()
 	)
 
 
@@ -127,6 +131,8 @@ def _readable_reports() -> dict:
 		reports["lot_cut_quantity"] = get_lot_cut_quantity_capability()
 		if inhouse_quantity.can_view():
 			reports["inhouse_quantity"] = {"label": _("In-house Quantity"), "can_read": True, "can_report": True}
+	if can_read_finishing_work_entry_report():
+		reports["work_entry_report"] = {"label": _("Work Entry Report"), "can_read": True}
 
 	from essdee_yrp.desk_web_reports import department_report_capabilities
 

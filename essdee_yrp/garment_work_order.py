@@ -615,10 +615,9 @@ def _cutting_cloth_fabric_type_splits(ipd, demands):
 			continue
 		try:
 			cloth_rows = calculate_cloth(ipd, attrs, qty, cloth_combination, stitching_combination)
-			accessory_rows = calculate_accessory(ipd, cloth_combination, stitching_combination, attrs, qty)
 		except Exception:
 			return {}
-		for req in (*cloth_rows, *accessory_rows):
+		for req in cloth_rows:
 			cloth_item = cloth_items.get(req.get("cloth_type"))
 			if not cloth_item or flt(req.get("quantity")) <= 0:
 				continue
@@ -629,7 +628,9 @@ def _cutting_cloth_fabric_type_splits(ipd, demands):
 					get_dia_attribute(): _attribute_value(req["dia"]),
 				},
 			)
-			fabric_type = get_fabric_type(req.get("requirement_type"), req.get("accessory_name"))
+			fabric_type = get_fabric_type(
+				req.get("type") or req.get("requirement_type"), req.get("accessory_name")
+			)
 			by_type = splits.setdefault(variant, {})
 			by_type[fabric_type] = by_type.get(fabric_type, 0.0) + flt(req["quantity"])
 	return splits

@@ -16,7 +16,7 @@ export const departments = [
 		label: "Cutting",
 		shortLabel: "CT",
 		path: "/cutting",
-		sections: { "cutting-plans": "plans", "cutting-orders": "orders", "bulk-lay-sheets": "bulk-lay-sheets", "lay-sheet-planner": "lay-sheet-planner", "stock-transfers": "stock-transfers", "work-entry": "work-entry", "rate-list": "rate-list", reports: "reports" },
+		sections: { "cutting-plans": "plans", "cutting-orders": "orders", "bulk-lay-sheets": "bulk-lay-sheets", "lay-sheet-planner": "lay-sheet-planner", "simple-lots": "simple-lots", "work-orders": "work-orders", "simple-delivery-challans": "delivery-challans", "simple-goods-received-notes": "goods-received-notes", "simple-reports": "simple-reports", "compacting-dcs": "compacting-dcs", "compacting-reports": "compacting-reports", "stock-transfers": "stock-transfers", "work-entry": "work-entry", "rate-list": "rate-list", reports: "reports" },
 		component: landing("cutting", () => import("./Cutting.vue")),
 	},
 	{

@@ -84,6 +84,36 @@ MRP_ROLE_GRANTS = {
 	# Fabric Bill pickers in /partner.
 	**{doctype: {"Fabric User": READ} for doctype in ("SD YRP Lot", "YRP Process", "Supplier")},
 }
+# Simple Cutting units and the compacting unit create cutting Work Orders and record DCs, GRNs and transfer completions on them.
+SIMPLE_CUTTING_GRANTS = {
+	"YRP Work Order": STORE_ENTRY,
+	"YRP Delivery Challan": STORE_ENTRY,
+	"YRP Goods Received Note": STORE_ENTRY,
+	"YRP Stock Entry": STORE_ENTRY,
+	"YRP Stock Update": STORE_ENTRY,
+	"YRP Stock Ledger Entry": ("read", "report"),
+	**{
+		doctype: READ
+		for doctype in (
+			"SD YRP Lot",
+			"YRP Item Production Detail",
+			"SD YRP Cutting Plan",
+			"SD YRP Cutting LaySheet",
+			"SD YRP Recut and Print Panel",
+			"SD YRP Lot Transfer",
+			"SD YRP Product Category",
+			"Item",
+			"Warehouse",
+			"Supplier",
+			"Address",
+			"YRP Process",
+			"YRP Terms and Condition",
+		)
+	},
+}
+for doctype, permission_types in SIMPLE_CUTTING_GRANTS.items():
+	for role in ("Simple Cutting User", "Compacting User"):
+		MRP_ROLE_GRANTS.setdefault(doctype, {})[role] = permission_types
 # Purchase and Merch & Purchase Reports: Jobwork, Non Jobwork Issued Items and Purchase Audit, read-only.
 PURCHASE_REPORT_ROLES = ("Purchase User", "Purchase Manager", "Merchandiser", "Merch User", "Merch Manager")
 PURCHASE_REPORT_READS = {
@@ -114,6 +144,8 @@ PURCHASE_REPORT_READS = {
 PERMLEVEL_ROLE_GRANTS = {
 	# Accounts User sets Do Not Submit Invoice, the only permlevel 1 field.
 	"YRP Purchase Invoice": {1: {"Accounts User": ("read", "write")}},
+	# Cutting reports read the plan's Work Order for Planned and Received.
+	"SD YRP Cutting Plan": {1: {"Simple Cutting User": READ}},
 }
 # YRP grants these roles access production never gave them.
 MRP_ROLE_REVOKES = {
@@ -126,7 +158,7 @@ PROCESS_COST_WORKFLOW = "Process Cost Workflow"
 WORKFLOW_ROLE_MAP = {"Purchase User": "Merch User", "Purchase Manager": "Merch Manager"}
 # Report -> roles production allowed to run it.
 MRP_REPORT_ROLES = {
-	"YRP Stock Balance": ("Merch User", "Merch Manager"),
+	"YRP Stock Balance": ("Merch User", "Merch Manager", "Simple Cutting User", "Compacting User"),
 	# Accounts Reports lists it; the GRN Report already allows Accounts roles.
 	"SD YRP DC Report": ("Accounts User", "Accounts Manager"),
 	**{
