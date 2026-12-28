@@ -883,3 +883,17 @@ test("CuttingEntryEditorPage defaults location to Manual Cutting, locks employee
 	assert.ok(editorVue.includes("No piece-rate cutting production on {{ formatDdmmyyyy(appliedDate) }}"))
 	assert.ok(editorVue.includes('"No piece-rate cutting production on this date."'))
 })
+
+test("WorkEntryRowDialog supports Folding Lots and auto-populates Sample Item when a Folding Lot is picked", () => {
+	const dialogVue = readFileSync(
+		new URL("../src/departments/work-entry/WorkEntryRowDialog.vue", import.meta.url),
+		"utf8",
+	)
+	assert.ok(dialogVue.includes('const FOLDING_LOT_SAMPLE_ITEM = "Sample Item"'))
+	assert.ok(dialogVue.includes("const isFolding = Boolean(l.is_folding_lot)"))
+	assert.ok(dialogVue.includes("const resolvedItem = l.item || (isFolding ? FOLDING_LOT_SAMPLE_ITEM : \"\")"))
+	assert.ok(dialogVue.includes('if (l.is_folding_lot) subParts.push("Folding Lot")'))
+	assert.ok(dialogVue.includes('<span v-else-if="selectedLotMeta?.is_folding_lot" class="we-field-note">Folding Lot</span>'))
+	assert.ok(dialogVue.includes('const nextItem = lotMeta?.item || (lotMeta?.is_folding_lot ? FOLDING_LOT_SAMPLE_ITEM : "")'))
+	assert.ok(dialogVue.includes("itemResetVersion.value += 1"))
+})

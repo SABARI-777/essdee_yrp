@@ -12,6 +12,7 @@ from essdee_yrp.hr.work_entry import (
 	get_cutting_rate_list_capability,
 	get_cutting_work_entry_capability,
 )
+from essdee_yrp.hr.work_entry_report import can_read_cutting_work_entry_report
 
 WORKSPACE_DOCTYPES = {
 	"cutting-plans": "SD YRP Cutting Plan",
@@ -34,7 +35,7 @@ def _can_read_reports() -> bool:
 		frappe.has_permission("YRP Stock Ledger Entry", ptype="read")
 		and frappe.has_permission("YRP Stock Ledger Entry", ptype="report")
 	)
-	return can_read_cutting or can_read_stock
+	return can_read_cutting or can_read_stock or can_read_cutting_work_entry_report()
 
 
 @frappe.whitelist()

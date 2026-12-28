@@ -29,6 +29,7 @@ import DeskBackedReport from "../components/reports/DeskBackedReport.vue"
 import ReportWorkspace from "../components/reports/ReportWorkspace.vue"
 import StockBalanceReport from "../components/reports/StockBalanceReport.vue"
 import CuttingDetailReport from "./cutting/reports/CuttingDetailReport.vue"
+import CuttingWorkEntryReport from "./cutting/reports/CuttingWorkEntryReport.vue"
 import DailyCutSheetReport from "./cutting/reports/DailyCutSheetReport.vue"
 import DailyProductionReport from "./cutting/reports/DailyProductionReport.vue"
 import MultiCCRReport from "./cutting/reports/MultiCCRReport.vue"
@@ -43,6 +44,7 @@ const COMPONENTS = {
 	"multi-ccr": MultiCCRReport,
 	"cutting-detail": CuttingDetailReport,
 	"stock-balance": StockBalanceReport,
+	"work-entry-report": CuttingWorkEntryReport,
 }
 const visibleTabs = computed(() => cuttingReportTabs(reportPermissions.value).map((tab) => ({ ...tab, component: COMPONENTS[tab.value] || DeskBackedReport })))
 

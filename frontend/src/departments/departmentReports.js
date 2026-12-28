@@ -10,6 +10,7 @@ export const CUTTING_REPORTS = [
 	{ value: "multi-ccr", label: "Multi CCR", icon: "pi pi-chart-scatter" },
 	{ value: "cutting-detail", label: "Cutting Detail", icon: "pi pi-chart-bar" },
 	{ value: "stock-balance", label: "Stock Balance", icon: "pi pi-warehouse" },
+	{ value: "work-entry-report", label: "Work Entry Report", icon: "pi pi-clipboard" },
 ]
 
 /** Cutting permissions are a `{ "report-value": true }` map. */
@@ -46,6 +47,7 @@ export const FINISHING_REPORTS = [
 	{ key: "rework_completion", value: "rework-completion", label: "Rework Completion", icon: "pi pi-check-square" },
 	{ key: "lot_cut_quantity", value: "lot-cut-quantity", label: "Lot Cut Quantity", icon: "pi pi-th-large", capabilityProps: lotCutQuantityProps },
 	{ key: "inhouse_quantity", value: "inhouse-quantity", label: "In-house Quantity", icon: "pi pi-building" },
+	{ key: "work_entry_report", value: "work-entry-report", label: "Work Entry Report", icon: "pi pi-clipboard" },
 ]
 
 export function finishingReportTabs(reports = {}) {

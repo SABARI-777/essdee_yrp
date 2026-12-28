@@ -56,6 +56,7 @@ DEFAULT_UNIT = "Unit - 2"
 UOMS = ["Pcs", "Set", "Dozen"]
 CUTTING_UOMS = ["Pcs", "Dozen"]
 DEFAULT_UOM = "Pcs"
+FOLDING_LOT_SAMPLE_ITEM = "Sample Item"
 
 GRN_PROCESS_TO_OPERATION = {
 	"Stitching": "Sewing",
@@ -704,6 +705,73 @@ def get_rate_map(department_scope="") -> dict:
 	return {"rows": rows, "by_key": by_key}
 
 
+def _resolve_folding_sample_item() -> tuple[str, str]:
+	"""Resolve the enabled Item (item_code, item_name) used for Folding Lots ('Sample Item')."""
+	if not frappe.db.exists("DocType", "Item"):
+		return FOLDING_LOT_SAMPLE_ITEM, FOLDING_LOT_SAMPLE_ITEM
+	exact = frappe.db.get_value(
+		"Item",
+		{"name": FOLDING_LOT_SAMPLE_ITEM, "disabled": 0},
+		["name", "item_name"],
+		as_dict=True,
+	)
+	if exact and exact.get("name"):
+		return exact["name"], exact.get("item_name") or exact["name"]
+	target_low = FOLDING_LOT_SAMPLE_ITEM.lower()
+	rows = frappe.db.sql(
+		"""
+		SELECT name, item_name
+		FROM `tabItem`
+		WHERE IFNULL(disabled, 0) = 0
+		  AND (LOWER(name) = %s OR LOWER(item_name) = %s)
+		ORDER BY (LOWER(name) = %s) DESC, modified DESC
+		LIMIT 1
+		""",
+		(target_low, target_low, target_low),
+		as_dict=True,
+	)
+	if rows and rows[0].get("name"):
+		return rows[0]["name"], rows[0].get("item_name") or rows[0]["name"]
+	return FOLDING_LOT_SAMPLE_ITEM, FOLDING_LOT_SAMPLE_ITEM
+
+
+def ensure_folding_sample_item() -> str:
+	"""Idempotently ensure 'Sample Item' exists in tabItem and return its item_code."""
+	if not frappe.db.exists("DocType", "Item"):
+		return FOLDING_LOT_SAMPLE_ITEM
+	sample_code, _sample_name = _resolve_folding_sample_item()
+	if frappe.db.exists("Item", sample_code):
+		return sample_code
+	item_group = (
+		"Products"
+		if frappe.db.exists("Item Group", "Products")
+		else (frappe.db.get_value("Item Group", {"is_group": 0}, "name") or "All Item Groups")
+	)
+	uom = (
+		"Pcs"
+		if frappe.db.exists("UOM", "Pcs")
+		else ("Nos" if frappe.db.exists("UOM", "Nos") else (frappe.db.get_value("UOM", {}, "name") or "Nos"))
+	)
+	doc_values = {
+		"doctype": "Item",
+		"item_code": FOLDING_LOT_SAMPLE_ITEM,
+		"item_name": FOLDING_LOT_SAMPLE_ITEM,
+		"item_group": item_group,
+		"stock_uom": uom,
+		"is_stock_item": 0,
+		"disabled": 0,
+	}
+	if frappe.get_meta("Item").has_field("gst_hsn_code"):
+		hsn = (
+			frappe.db.get_value("GST HSN Code", {}, "name")
+			if frappe.db.exists("DocType", "GST HSN Code")
+			else None
+		) or "61091000"
+		doc_values["gst_hsn_code"] = hsn
+	frappe.get_doc(doc_values).insert(ignore_permissions=True)
+	return FOLDING_LOT_SAMPLE_ITEM
+
+
 @frappe.whitelist()
 def get_grn_options(operation="", lot="", exclude_entry="", entry_type="Manual", department_scope="") -> dict:
 	scope = _check_scope_access(department_scope)
@@ -744,6 +812,34 @@ def get_grn_options(operation="", lot="", exclude_entry="", entry_type="Manual",
 		limit_page_length=0,
 	)
 
+	folding_lot_set: set[str] = set()
+	closed_folding_lots: set[str] = set()
+	open_folding_lots: list[dict] = []
+	sample_item_code = FOLDING_LOT_SAMPLE_ITEM
+	sample_item_name = FOLDING_LOT_SAMPLE_ITEM
+	if normalized_type == "Manual" and frappe.db.exists("DocType", "SD YRP Lot"):
+		folding_filters: dict = {"is_folding_lot": 1}
+		if lot_filter:
+			folding_filters["name"] = lot_filter
+		for fl_row in frappe.get_all(
+			"SD YRP Lot",
+			filters=folding_filters,
+			fields=["name", "production_detail", "status"],
+			order_by="name asc",
+			limit_page_length=0,
+		):
+			fl_name = (fl_row.get("name") or "").strip()
+			if not fl_name:
+				continue
+			folding_lot_set.add(fl_name)
+			fl_status = (fl_row.get("status") or "").strip()
+			if fl_status == "Closed" and not lot_filter:
+				closed_folding_lots.add(fl_name)
+			else:
+				open_folding_lots.append(fl_row)
+		if folding_lot_set:
+			sample_item_code, sample_item_name = _resolve_folding_sample_item()
+
 	pair_wos: dict[tuple[str, str], set[str]] = {}
 	lot_ids: set[str] = set()
 	item_ids: set[str] = set()
@@ -751,13 +847,27 @@ def get_grn_options(operation="", lot="", exclude_entry="", entry_type="Manual",
 		wo_lot = (wo.get("lot") or "").strip()
 		wo_item = (wo.get("item") or "").strip()
 		wo_name = (wo.get("name") or "").strip()
-		if not wo_lot or not wo_item:
+		if not wo_lot:
+			continue
+		if wo_lot in closed_folding_lots and not lot_filter:
+			continue
+		if wo_lot in folding_lot_set:
+			wo_item = sample_item_code
+		if not wo_item:
 			continue
 		lot_ids.add(wo_lot)
 		item_ids.add(wo_item)
 		wos = pair_wos.setdefault((wo_lot, wo_item), set())
 		if wo_name:
 			wos.add(wo_name)
+
+	for fl_row in open_folding_lots:
+		fl_name = (fl_row.get("name") or "").strip()
+		if not fl_name:
+			continue
+		lot_ids.add(fl_name)
+		item_ids.add(sample_item_code)
+		pair_wos.setdefault((fl_name, sample_item_code), set())
 
 	if not pair_wos:
 		return {"lots": [], "items": [], "combinations": []}
@@ -781,6 +891,8 @@ def get_grn_options(operation="", lot="", exclude_entry="", entry_type="Manual",
 			limit_page_length=0,
 		):
 			item_name_map[irow["name"]] = irow.get("item_name") or irow["name"]
+	if folding_lot_set:
+		item_name_map.setdefault(sample_item_code, sample_item_name)
 
 	lot_set_map = get_lot_set_parts_map(lot_ids)
 	_, rate_by_key = _build_rate_map_data(allowed_operations=target_ops, items=item_ids)
@@ -793,6 +905,7 @@ def get_grn_options(operation="", lot="", exclude_entry="", entry_type="Manual",
 		sorted_wo_names = sorted(pair_wos[(wo_lot, wo_item)])
 		prod_detail = lot_ipd_map.get(wo_lot, "")
 		item_name = item_name_map.get(wo_item, wo_item)
+		is_folding = wo_lot in folding_lot_set
 		set_info = lot_set_map.get(wo_lot) or {}
 		is_set_item = bool(set_info.get("is_set_item"))
 		set_part_count = cint(set_info.get("set_part_count")) or 1
@@ -805,6 +918,7 @@ def get_grn_options(operation="", lot="", exclude_entry="", entry_type="Manual",
 				"item_name": item_name,
 				"production_detail": prod_detail,
 				"work_orders": list(sorted_wo_names),
+				"is_folding_lot": is_folding,
 				"is_set_item": is_set_item,
 				"set_part_count": set_part_count,
 				"set_parts": list(set_parts),
@@ -840,6 +954,7 @@ def get_grn_options(operation="", lot="", exclude_entry="", entry_type="Manual",
 					"item_name": item_name,
 					"operation": op,
 					"work_orders": list(sorted_wo_names),
+					"is_folding_lot": is_folding,
 					"is_set_item": is_set_item,
 					"set_part_count": set_part_count,
 					"set_parts": list(set_parts),
@@ -1463,6 +1578,10 @@ def save_rate(values, name=None, department_scope="") -> dict:
 		if fieldname in data:
 			doc.set(fieldname, data[fieldname])
 
+	raw_rate_item = str(doc.item or "").strip()
+	if raw_rate_item.lower() == FOLDING_LOT_SAMPLE_ITEM.lower() and not frappe.db.exists("Item", raw_rate_item):
+		doc.item = ensure_folding_sample_item()
+
 	op = str(doc.operation or "").strip()
 	if op:
 		_check_operation_access(op, scope)
@@ -1930,6 +2049,11 @@ def save_work_entry(values, name=None, submit=0, department_scope="") -> dict:
 				if fieldname in raw_row
 			}
 			clean_row["excess_qty"] = 0
+			raw_row_item = str(clean_row.get("item") or "").strip()
+			if raw_row_item.lower() == FOLDING_LOT_SAMPLE_ITEM.lower() and not frappe.db.exists(
+				"Item", raw_row_item
+			):
+				clean_row["item"] = ensure_folding_sample_item()
 			row_op = str(clean_row.get("operation") or "").strip()
 			if row_op:
 				_check_operation_access(row_op, scope)
@@ -2091,6 +2215,31 @@ def search_local_link(doctype, txt="", page_length=20) -> list[dict]:
 			order_by="modified desc",
 			limit_page_length=limit,
 		)
+		sample_code, sample_name = _resolve_folding_sample_item()
+		existing_names = {row["name"] for row in rows if row.get("name")}
+		q_low = query.lower()
+		if sample_code not in existing_names and (
+			not q_low or q_low in sample_code.lower() or q_low in sample_name.lower()
+		):
+			sample_row = frappe.db.get_value(
+				"Item",
+				sample_code,
+				["name", "item_name", "item_group", "stock_uom", "disabled"],
+				as_dict=True,
+			)
+			if sample_row:
+				if cint(sample_row.get("disabled")) == 0:
+					rows = [sample_row, *rows][:limit]
+			else:
+				rows = [
+					{
+						"name": sample_code,
+						"item_name": sample_name,
+						"item_group": "Products",
+						"stock_uom": DEFAULT_UOM,
+					},
+					*rows,
+				][:limit]
 		return [
 			{
 				"name": row["name"],
@@ -2102,23 +2251,34 @@ def search_local_link(doctype, txt="", page_length=20) -> list[dict]:
 		]
 
 	if doctype == "SD YRP Lot":
-		or_filters = [["name", "like", f"%{query}%"], ["item", "like", f"%{query}%"]] if query else None
+		sample_code, _sample_name = _resolve_folding_sample_item()
+		q_low = query.lower()
+		or_filters = None
+		if query:
+			or_filters = [["name", "like", f"%{query}%"], ["item", "like", f"%{query}%"]]
+			if q_low in sample_code.lower() or q_low in "folding lot":
+				or_filters.append(["is_folding_lot", "=", 1])
 		rows = frappe.get_all(
 			"SD YRP Lot",
 			or_filters=or_filters,
-			fields=["name", "item"],
+			fields=["name", "item", "is_folding_lot"],
 			order_by="modified desc",
 			limit_page_length=limit,
 		)
-		return [
-			{
-				"name": row["name"],
-				"label": row["name"],
-				"description": row.get("item") or "",
-				"item": row.get("item") or "",
-			}
-			for row in rows
-		]
+		result_lots = []
+		for row in rows:
+			is_folding = bool(cint(row.get("is_folding_lot")))
+			resolved_item = row.get("item") or (sample_code if is_folding else "")
+			result_lots.append(
+				{
+					"name": row["name"],
+					"label": row["name"],
+					"description": f"Folding Lot · {resolved_item}" if is_folding else resolved_item,
+					"item": resolved_item,
+					"is_folding_lot": is_folding,
+				}
+			)
+		return result_lots
 
 	if doctype == "SD YRP Work Entry Operation":
 		or_filters = (
