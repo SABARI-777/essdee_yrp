@@ -9,6 +9,7 @@
 				<table class="erp-data-table compacting-matrix__table">
 					<thead>
 						<tr>
+							<th v-if="sectionHasFabricType(section)">Fabric Type</th>
 							<th v-for="attribute in section.attributes" :key="attribute">{{ attribute }}</th>
 							<th class="erp-number">Required</th>
 							<th class="erp-number">DC Quantity</th>
@@ -16,7 +17,8 @@
 						</tr>
 					</thead>
 					<tbody>
-						<tr v-for="row in section.rows" :key="`${row.item_variant}|${row.set_combination}`">
+						<tr v-for="row in section.rows" :key="`${row.item_variant}|${row.set_combination}|${row.fabric_type || ''}`">
+							<td v-if="sectionHasFabricType(section)">{{ row.fabric_type || "—" }}</td>
 							<td v-for="attribute in section.attributes" :key="attribute">{{ row.attributes?.[attribute] || "—" }}</td>
 							<td class="erp-number"><strong>{{ row.required_qty }}</strong> {{ row.uom }}</td>
 							<td class="erp-number"><InputNumber v-model="row.qty" :min="0" :max-fraction-digits="3" :use-grouping="false" input-class="simple-number-input" :aria-label="`DC quantity of ${row.item_variant}`" /></td>
@@ -50,6 +52,7 @@ import { deliverableSections } from "./compacting.js"
 
 const props = defineProps({ rows: { type: Array, default: () => [] } })
 const sections = computed(() => deliverableSections(props.rows))
+const sectionHasFabricType = (section) => (section.rows || []).some((row) => Boolean(row?.fabric_type))
 const hasSecondary = (row) => Boolean(row?.secondary_uoms?.uoms?.length)
 const sectionHasSecondary = (section) => (section.rows || []).some(hasSecondary)
 const sectionSecondaryHeading = (section) => secondaryQtyLabel((section.rows || []).flatMap((row) => (hasSecondary(row) ? row.secondary_uoms.uoms : [])))

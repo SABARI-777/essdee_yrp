@@ -83,6 +83,7 @@ def get_popup_rows(rows, *, include_optional_secondary=False):
 			"item_variant": row["item_variant"],
 			"item": frappe.get_cached_value("Item", row["item_variant"], "variant_of") or row["item_variant"],
 			"attributes": get_variant_attr_details(row["item_variant"]),
+			"fabric_type": row.get("fabric_type") or "",
 			"set_combination": _canonical_json(row.get("set_combination")),
 			"required_qty": flt(row["qty"], 3),
 			"uom": row.get("uom"),
@@ -110,26 +111,39 @@ def create_compacting_lot(lot, from_location, supplier, quantities):
 	return {"lot": lot, "work_order": work_order.name, "delivery_challan": delivery_challan}
 
 
+def _row_key(row):
+	return (
+		row.get("item_variant"),
+		_canonical_json(row.get("set_combination")),
+		row.get("fabric_type") or "",
+	)
+
+
+def _normalize_row_key(key):
+	if len(key) == 2:
+		return (key[0], key[1], "")
+	return (key[0], key[1], key[2] or "")
+
+
 def get_entered_secondary_quantities(quantities):
-	"""{(item_variant, set_combination): secondary_quantities} from popup rows that carry secondary entries."""
+	"""{(item_variant, set_combination, fabric_type): secondary_quantities} from popup rows carrying secondary entries."""
 	secondary = {}
 	for row in frappe.parse_json(quantities) or []:
 		entries = row.get("secondary_quantities")
 		if not entries:
 			continue
-		key = (row.get("item_variant"), _canonical_json(row.get("set_combination")))
-		secondary[key] = entries
+		secondary[_row_key(row)] = entries
 	return secondary
 
 
 def get_entered_quantities(quantities):
-	"""{(item_variant, set_combination): qty} of the popup rows; at least one above 0."""
+	"""{(item_variant, set_combination, fabric_type): qty} of the popup rows; at least one above 0."""
 	entered = {}
 	for row in frappe.parse_json(quantities) or []:
 		qty = flt(row.get("qty"))
 		if qty < 0:
 			frappe.throw(_("Quantity cannot be negative."))
-		key = (row.get("item_variant"), _canonical_json(row.get("set_combination")))
+		key = _row_key(row)
 		if key in entered:
 			frappe.throw(_("{0} is entered twice.").format(row.get("item_variant")))
 		entered[key] = qty
@@ -184,10 +198,10 @@ def make_delivery_challan(work_order, from_location, quantities, secondary_quant
 	from essdee_yrp.work_order_actions import get_delivery_challan_defaults
 
 	rows = get_delivery_challan_defaults(work_order.name).get("items") or []
-	unmatched = dict(quantities)
-	secondary_map = dict(secondary_quantities or {})
+	unmatched = {_normalize_row_key(key): value for key, value in quantities.items()}
+	secondary_map = {_normalize_row_key(key): value for key, value in (secondary_quantities or {}).items()}
 	for row in rows:
-		key = (row.get("item_variant"), _canonical_json(row.get("set_combination")))
+		key = _row_key(row)
 		qty = unmatched.pop(key, 0)
 		row["qty"] = row["delivered_quantity"] = qty
 		if qty > 0 and key in secondary_map:

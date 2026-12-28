@@ -57,9 +57,13 @@ test("deliverables group per item with that item's attribute columns, like the W
 	assert.deepEqual(deliverableSections(undefined), [])
 })
 
-test("the Cutting DC list shows only Work Orders made by Compacting Users", async () => {
+test("the Cutting DC list shows only Cutting DC Work Orders made by Compacting Users", async () => {
 	const { compactingWorkOrderFilters } = await import("../src/departments/cutting/compacting/compacting.js")
-	assert.deepEqual(compactingWorkOrderFilters(["compact@example.com"]), [["owner", "in", ["compact@example.com"]], ["docstatus", "<", 2]])
+	assert.deepEqual(compactingWorkOrderFilters(["compact@example.com"]), [
+		["owner", "in", ["compact@example.com"]],
+		["docstatus", "<", 2],
+		["sd_is_simple_cutting", "=", 1],
+	])
 	assert.deepEqual(compactingWorkOrderFilters([])[0], ["owner", "in", [""]])
 })
 
@@ -76,4 +80,19 @@ test("saving the Cutting DC Add Lot popup navigates to the drafted Delivery Chal
 		webDocumentRoute("YRP Delivery Challan", "DC-001", "/web/cutting/compacting-dcs"),
 		"/cutting/compacting-dcs/delivery-challans/DC-001",
 	)
+})
+
+test("Cutting DC Add Lot keeps fabric_type in the payload and renders Fabric Type in the matrix", async () => {
+	const { readFileSync } = await import("node:fs")
+	const rows = [
+		{ item_variant: "Jersey-24-Red", set_combination: "{}", fabric_type: "Main Fabric", qty: 10 },
+		{ item_variant: "Jersey-24-Red", set_combination: "{}", fabric_type: "Folding Fabric", qty: 3 },
+	]
+	assert.deepEqual(quantityPayload(rows), [
+		{ item_variant: "Jersey-24-Red", set_combination: "{}", fabric_type: "Main Fabric", qty: 10 },
+		{ item_variant: "Jersey-24-Red", set_combination: "{}", fabric_type: "Folding Fabric", qty: 3 },
+	])
+	const matrix = readFileSync(new URL("../src/departments/cutting/compacting/CompactingDeliverablesMatrix.vue", import.meta.url), "utf8")
+	assert.match(matrix, /<th v-if="sectionHasFabricType\(section\)">Fabric Type<\/th>/)
+	assert.match(matrix, /row\.fabric_type \|\| "—"/)
 })

@@ -20,6 +20,7 @@ export function quantityPayload(rows) {
 		return {
 			item_variant: row.item_variant,
 			set_combination: row.set_combination,
+			...(row.fabric_type ? { fabric_type: row.fabric_type } : {}),
 			qty: Number(row.qty) || 0,
 			...(secondary ? { secondary_quantities: secondary } : {}),
 		}
@@ -43,7 +44,11 @@ export function deliverableSections(rows) {
 	return [...sections.values()]
 }
 
-/** List filters: submitted or draft Work Orders made by Compacting Users; none match while there are none. */
+/** List filters: submitted or draft Cutting DC Work Orders made by Compacting Users; none match while there are none. */
 export function compactingWorkOrderFilters(users) {
-	return [["owner", "in", users?.length ? users : [""]], ["docstatus", "<", 2]]
+	return [
+		["owner", "in", users?.length ? users : [""]],
+		["docstatus", "<", 2],
+		["sd_is_simple_cutting", "=", 1],
+	]
 }

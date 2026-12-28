@@ -251,6 +251,134 @@ class TestCompactingRules(UnitTestCase):
 			self.assertEqual(row["secondary_uom"], "Roll")
 			self.assertEqual(row["secondary_qty"], 2.0)
 
+	def test_compacting_popup_and_dc_preserve_distinct_fabric_types(self):
+		rows = [
+			{"item_variant": "Jersey-24-Red", "qty": 12.24, "uom": "Kg", "fabric_type": "Main Fabric"},
+			{"item_variant": "Jersey-24-Red", "qty": 3.4, "uom": "Kg", "fabric_type": "Folding Fabric"},
+		]
+		with (
+			patch.object(add_lot.frappe, "get_cached_value", return_value="Jersey"),
+			patch.object(
+				add_lot,
+				"get_variant_attr_details",
+				return_value={"Dia": "24 Dia", "Colour": "Red"},
+			),
+			patch.object(add_lot, "get_secondary_rule", return_value=None),
+		):
+			popup_rows = add_lot.get_popup_rows(rows, include_optional_secondary=True)
+
+		self.assertEqual(
+			[(row["item_variant"], row["fabric_type"], row["required_qty"]) for row in popup_rows],
+			[
+				("Jersey-24-Red", "Main Fabric", 12.24),
+				("Jersey-24-Red", "Folding Fabric", 3.4),
+			],
+		)
+
+		entered = add_lot.get_entered_quantities(
+			json.dumps(
+				[
+					{
+						"item_variant": "Jersey-24-Red",
+						"set_combination": "{}",
+						"fabric_type": "Main Fabric",
+						"qty": 10,
+					},
+					{
+						"item_variant": "Jersey-24-Red",
+						"set_combination": "{}",
+						"fabric_type": "Folding Fabric",
+						"qty": 3,
+					},
+				]
+			)
+		)
+		self.assertEqual(
+			entered,
+			{
+				("Jersey-24-Red", "{}", "Main Fabric"): 10.0,
+				("Jersey-24-Red", "{}", "Folding Fabric"): 3.0,
+			},
+		)
+
+		dc_rows = [
+			{"item_variant": "Jersey-24-Red", "set_combination": "{}", "fabric_type": "Main Fabric"},
+			{"item_variant": "Jersey-24-Red", "set_combination": "{}", "fabric_type": "Folding Fabric"},
+		]
+		with (
+			patch(
+				"essdee_yrp.work_order_actions.get_delivery_challan_defaults",
+				return_value={"items": dc_rows},
+			),
+			patch.object(
+				add_lot,
+				"get_single_location_options",
+				return_value={"warehouse": "WH-1", "address": "ADDR-1"},
+			),
+			patch.object(add_lot, "group_items_for_ui", return_value=[{"items": dc_rows}]),
+			patch(
+				"essdee_yrp.fabric_store.documents.delivery_challan.save_delivery_challan",
+				return_value={"record": {"name": "DC-FT-1"}},
+			),
+		):
+			name = add_lot.make_delivery_challan(frappe._dict(name="WO-FT-1"), "Compact Unit", entered)
+
+		self.assertEqual(name, "DC-FT-1")
+		self.assertEqual(
+			[(row["fabric_type"], row["delivered_quantity"]) for row in dc_rows],
+			[("Main Fabric", 10.0), ("Folding Fabric", 3.0)],
+		)
+
+	def test_cutting_cloth_fabric_type_splits_separates_main_and_accessory_fabric(self):
+		from essdee_yrp import garment_work_order
+
+		ipd = frappe._dict(
+			cutting_items_json='{"items": []}',
+			cloth_detail=[frappe._dict(name1="MAIN FABRIC", cloth="Jersey")],
+			dependent_attribute="Stage",
+			packing_attribute="Colour",
+		)
+		demands = [{"qty": 10, "attrs": {"Size": "S", "Colour": "Red", "Stage": "Stitched"}}]
+		cloth_rows = [
+			{"cloth_type": "MAIN FABRIC", "colour": "Red", "dia": "24 Dia", "quantity": 12.24, "type": "cloth"},
+			{
+				"cloth_type": "MAIN FABRIC",
+				"colour": "Red",
+				"dia": "24 Dia",
+				"quantity": 3.4,
+				"type": "accessory",
+				"accessory_name": "Folding",
+			},
+			{
+				"cloth_type": "MAIN FABRIC",
+				"colour": "Red",
+				"dia": "28 Dia",
+				"quantity": 4.08,
+				"type": "accessory",
+				"accessory_name": "Folding",
+			},
+		]
+		with (
+			patch.object(garment_work_order, "get_cloth_combination", return_value={}),
+			patch.object(garment_work_order, "get_stitching_combination", return_value={}),
+			patch.object(garment_work_order, "calculate_cloth", return_value=cloth_rows),
+			patch.object(garment_work_order, "get_dia_attribute", return_value="Dia"),
+			patch.object(
+				garment_work_order,
+				"get_or_create_variant",
+				side_effect=lambda item, attrs: f"{item}-{attrs['Dia']}-{attrs['Colour']}",
+			),
+		):
+			splits = garment_work_order._cutting_cloth_fabric_type_splits(ipd, demands)
+
+		self.assertEqual(
+			splits,
+			{
+				"Jersey-24 Dia-Red": {"Main Fabric": 12.24, "Folding Fabric": 3.4},
+				"Jersey-28 Dia-Red": {"Folding Fabric": 4.08},
+			},
+		)
+
 
 class _Pending(EssdeeWorkOrder):
 	"""A bare Work Order stand-in holding only the Process Cost Pending flag."""
