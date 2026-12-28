@@ -27,20 +27,15 @@
 			/>
 
 			<template v-if="isCompletionEntry">
-				<Message v-if="dcComparison.summary.hasExtraSecondary" severity="warn" :closable="false">
-					<strong>Extra secondary unit entered — create a second {{ completionSourceLabel }}.</strong>
-					<div>{{ dcComparison.summary.extraSecondaryNotes.join(" · ") }}.</div>
+				<Message v-if="dcComparison.summary.hasExceedsPending" severity="warn" :closable="false">
+					<strong>Quantity cannot exceed pending Transit quantity.</strong>
+					<div>{{ dcComparison.summary.exceedsPendingNotes.join(" · ") }}.</div>
 				</Message>
-				<Message v-else-if="dcComparison.summary.hasShortageSecondary" severity="warn" :closable="false">
-					<strong>Secondary UOM quantity cannot be lowered on quantity adjustment.</strong>
-					<div>{{ dcComparison.summary.shortageSecondaryNotes.join(" · ") }}.</div>
+				<Message v-else-if="dcComparison.summary.allZero" severity="warn" :closable="false">
+					<strong>Enter a quantity greater than zero for at least one item.</strong>
 				</Message>
-				<Message v-else-if="dcComparison.summary.hasInvalid" severity="warn" :closable="false">
-					<strong>Actual received quantity must be greater than zero for every item.</strong>
-				</Message>
-				<Message v-else-if="dcComparison.summary.hasPrimaryDifference" severity="info" :closable="false">
-					Quantity difference detected (<template v-if="dcComparison.summary.hasPrimaryExcess">+{{ dcComparison.summary.totalExcessQty }} added</template><template v-if="dcComparison.summary.hasPrimaryExcess && dcComparison.summary.hasPrimaryShortage"> · </template><template v-if="dcComparison.summary.hasPrimaryShortage">−{{ dcComparison.summary.totalShortageQty }} reduced</template>): submitting will receive the edited quantity at the same unit rate (secondary UOM unchanged).
-					<div v-if="dcComparison.summary.amountNotes?.length">{{ dcComparison.summary.amountNotes.join(" · ") }}</div>
+				<Message v-else-if="dcComparison.summary.hasPartial" severity="info" :closable="false">
+					Partial transfer: receiving <strong>{{ dcComparison.summary.totalReceivingQty }}</strong> now; <strong>{{ dcComparison.summary.totalRemainingQty }}</strong> will remain pending in Transit for a later Complete Transfer.
 				</Message>
 			</template>
 		</div>
@@ -242,25 +237,21 @@ async function save(submit) {
 		return
 	}
 	if (submit && isCompletionEntry.value) {
-		const { rows, summary } = dcComparison.value
-		if (summary.hasExtraSecondary) {
-			error.value = `Extra secondary unit entered (${summary.extraSecondaryNotes.join(" · ")}). Create a second ${completionSourceLabel.value} for the extra unit.`
+		const { summary } = dcComparison.value
+		if (summary.hasExceedsPending) {
+			error.value = `Quantity exceeds pending Transit quantity (${summary.exceedsPendingNotes.join(" · ")}).`
 			return
 		}
-		if (summary.hasShortageSecondary) {
-			error.value = `Secondary UOM quantity changed (${summary.shortageSecondaryNotes.join(" · ")}). Quantity adjustment only applies when secondary UOM quantity is unchanged.`
-			return
-		}
-		if (rows.some((row) => !(Number(row.actual_qty) > 0))) {
-			error.value = "Enter an actual received quantity greater than zero for every item."
+		if (summary.allZero) {
+			error.value = "Enter a quantity greater than zero for at least one item."
 			return
 		}
 		const saved = await performSave(true)
-		if (saved && summary.hasPrimaryDifference) {
+		if (saved && summary.hasPartial) {
 			toast.add({
 				severity: "success",
-				summary: "Completion submitted with adjusted quantity",
-				detail: summary.amountNotes?.length ? summary.amountNotes.join(" · ") : `Quantity and total value updated for ${form.against_id}.`,
+				summary: "Partial transfer submitted",
+				detail: `Received ${summary.totalReceivingQty}; ${summary.totalRemainingQty} remains pending in Transit for ${form.against_id}.`,
 				life: 5000,
 			})
 		}

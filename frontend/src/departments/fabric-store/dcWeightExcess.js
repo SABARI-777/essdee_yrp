@@ -75,92 +75,55 @@ export function extractDcReceiptRows(groups, { quantityKey = "qty", includeZero 
 	return rows
 }
 
-/** Analyze one row's difference between DC qty and Actual Received qty (primary + managed secondary). */
+/** Analyze one row's difference between pending Transit qty and entered partial-transfer qty. */
 export function evaluateDcReceiptRow(row) {
 	const dcQty = roundQty(row.dc_qty)
 	const actualQty = roundQty(row.actual_qty)
 	const unitRate = roundRate(row.dc_rate)
 	const primaryDiff = roundQty(actualQty - dcQty)
+	const remainingQty = roundQty(Math.max(dcQty - actualQty, 0))
 	const dcAmount = roundAmount(dcQty * unitRate)
 	const actualAmount = roundAmount(actualQty * unitRate)
-	let invalid = actualQty <= 0
-	let extraSecondary = []
-	let shortageSecondary = []
-	let secondaryDiffs = []
-
-	if (hasManagedDcSecondary(row)) {
-		const dcByUom = new Map((row.dc_secondary || []).map((entry) => [entry.uom, roundQty(entry.qty)]))
-		for (const entry of secondaryEntries(row, row.secondary_uoms)) {
-			const actualU = roundQty(entry.qty)
-			const dcU = dcByUom.get(entry.uom) || 0
-			if (actualU < 0) invalid = true
-			const diffU = roundQty(actualU - dcU)
-			if (diffU !== 0) secondaryDiffs.push({ uom: entry.uom, diff: diffU })
-			if (diffU > 0) extraSecondary.push({ uom: entry.uom, diff: diffU, dc: dcU, actual: actualU })
-			if (diffU < 0) shortageSecondary.push({ uom: entry.uom, diff: diffU, dc: dcU, actual: actualU })
-		}
-	}
+	const exceedsPending = primaryDiff > 0
+	const isPartial = actualQty < dcQty && actualQty >= 0
+	const invalid = actualQty < 0 || exceedsPending
 
 	return {
 		primaryDiff,
+		remainingQty,
 		unitRate,
 		dcAmount,
 		actualAmount,
-		hasPrimaryExcess: primaryDiff > 0,
-		hasPrimaryShortage: primaryDiff < 0,
+		exceedsPending,
+		isPartial,
+		hasPrimaryExcess: exceedsPending,
+		hasPrimaryShortage: isPartial,
 		hasPrimaryDifference: primaryDiff !== 0,
-		extraSecondary,
-		shortageSecondary,
-		hasExtraSecondary: extraSecondary.length > 0,
-		hasShortageSecondary: shortageSecondary.length > 0,
-		hasSecondaryChanged: extraSecondary.length > 0 || shortageSecondary.length > 0,
-		secondaryDiffs,
 		invalid,
 	}
 }
 
-/** Summarize all rows in a DC Completion comparison. */
+/** Summarize all rows in a Complete Transfer partial-receipt comparison. */
 export function summarizeDcReceiptRows(rows) {
 	const list = (rows || []).map((row) => ({ row, eval: evaluateDcReceiptRow(row) }))
+	const hasExceedsPending = list.some((entry) => entry.eval.exceedsPending)
 	const hasInvalid = list.some((entry) => entry.eval.invalid)
-	const hasExtraSecondary = list.some((entry) => entry.eval.hasExtraSecondary)
-	const hasShortageSecondary = list.some((entry) => entry.eval.hasShortageSecondary)
-	const hasSecondaryChanged = hasExtraSecondary || hasShortageSecondary
-	const hasPrimaryExcess = list.some((entry) => entry.eval.hasPrimaryExcess)
-	const hasPrimaryShortage = list.some((entry) => entry.eval.hasPrimaryShortage)
-	const hasPrimaryDifference = hasPrimaryExcess || hasPrimaryShortage
-	const totalExcessQty = roundQty(list.reduce((sum, entry) => sum + (entry.eval.primaryDiff > 0 ? entry.eval.primaryDiff : 0), 0))
-	const totalShortageQty = roundQty(list.reduce((sum, entry) => sum + (entry.eval.primaryDiff < 0 ? Math.abs(entry.eval.primaryDiff) : 0), 0))
-	const extraSecondaryNotes = list.flatMap((entry) =>
-		entry.eval.extraSecondary.map(
-			(item) => `${entry.row.label}: +${item.diff} ${item.uom} (DC ${item.dc} → Actual ${item.actual})`,
-		),
-	)
-	const shortageSecondaryNotes = list.flatMap((entry) =>
-		entry.eval.shortageSecondary.map(
-			(item) => `${entry.row.label}: ${item.diff} ${item.uom} (DC ${item.dc} → Actual ${item.actual})`,
-		),
-	)
-	const amountNotes = list
-		.filter((entry) => entry.eval.hasPrimaryDifference && entry.eval.unitRate > 0 && entry.row.actual_qty > 0)
-		.map(
-			(entry) =>
-				`${entry.row.label}: ₹${Number(entry.eval.dcAmount).toFixed(2)} → ₹${Number(entry.eval.actualAmount).toFixed(2)} (@ ₹${Number(entry.eval.unitRate).toFixed(2)})`,
-		)
+	const totalReceivingQty = roundQty(list.reduce((sum, entry) => sum + Math.max(roundQty(entry.row.actual_qty), 0), 0))
+	const totalRemainingQty = roundQty(list.reduce((sum, entry) => sum + entry.eval.remainingQty, 0))
+	const allZero = totalReceivingQty <= 0
+	const hasPartial = !hasExceedsPending && !allZero && totalRemainingQty > 0
+	const exceedsPendingNotes = list
+		.filter((entry) => entry.eval.exceedsPending)
+		.map((entry) => `${entry.row.label}: ${entry.row.actual_qty} exceeds pending ${entry.row.dc_qty}`)
 	return {
-		hasInvalid,
-		hasExtraSecondary,
-		hasShortageSecondary,
-		hasSecondaryChanged,
-		hasPrimaryExcess,
-		hasPrimaryShortage,
-		hasPrimaryDifference,
-		totalExcessQty,
-		totalShortageQty,
-		extraSecondaryNotes,
-		shortageSecondaryNotes,
-		amountNotes,
-		canPostWeightExcess: !hasInvalid && hasPrimaryDifference && !hasSecondaryChanged,
+		hasInvalid: hasInvalid || allZero,
+		allZero,
+		hasExceedsPending,
+		exceedsPendingNotes,
+		hasPartial,
+		totalReceivingQty,
+		totalRemainingQty,
+		canSubmit: !hasInvalid && !hasExceedsPending && !allZero,
 	}
 }
 

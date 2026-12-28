@@ -35,52 +35,42 @@ function makeGroups(qty, rolls, rate = 1) {
 	]
 }
 
-test("compareDcCompletionGroups keeps unit rate unchanged and scales total value on add and reduce", () => {
-	const baselineRows = extractDcReceiptRows(makeGroups(10, 1, 1), { quantityKey: "qty" })
+test("compareDcCompletionGroups supports partial transfers and blocks exceeding pending or all-zero", () => {
+	const baselineRows = extractDcReceiptRows(makeGroups(10, 2, 1), { quantityKey: "qty" })
 	assert.equal(baselineRows.length, 1)
 	assert.equal(baselineRows[0].dc_qty, 10)
 	assert.equal(baselineRows[0].dc_rate, 1)
 	assert.equal(baselineRows[0].dc_amount, 10)
-	assert.equal(baselineRows[0].dc_secondary_display, "1 Roll")
+	assert.equal(baselineRows[0].dc_secondary_display, "2 Roll")
 
-	// Weight excess (10 Kg @ 1 -> 11 Kg, same 1 Roll): unit rate stays 1, total value becomes 11.
-	const excessGroups = makeGroups(11, 1, 1)
-	const excess = compareDcCompletionGroups(baselineRows, excessGroups)
-	assert.equal(evaluateDcReceiptRow(excess.rows[0]).primaryDiff, 1)
-	assert.equal(excess.rows[0].dc_rate, 1)
-	assert.equal(excess.rows[0].actual_amount, 11)
-	assert.equal(excess.summary.hasPrimaryExcess, true)
-	assert.equal(excess.summary.totalExcessQty, 1)
-	assert.equal(excess.summary.canPostWeightExcess, true)
-	assert.match(excess.summary.amountNotes[0], /₹10\.00 → ₹11\.00 \(@ ₹1\.00\)/)
+	// Partial transfer (6 of 10 Kg): allowed, leaves 4 Kg pending in Transit.
+	const partial = compareDcCompletionGroups(baselineRows, makeGroups(6, 1, 1))
+	assert.equal(evaluateDcReceiptRow(partial.rows[0]).remainingQty, 4)
+	assert.equal(partial.summary.hasPartial, true)
+	assert.equal(partial.summary.totalReceivingQty, 6)
+	assert.equal(partial.summary.totalRemainingQty, 4)
+	assert.equal(partial.summary.canSubmit, true)
 
-	// Weight shortage (10 Kg @ 1 -> 9 Kg, same 1 Roll): unit rate stays 1, total value becomes 9.
-	const shortageGroups = makeGroups(9, 1, 1)
-	const shortage = compareDcCompletionGroups(baselineRows, shortageGroups)
-	assert.equal(shortage.rows[0].dc_rate, 1)
-	assert.equal(shortage.rows[0].actual_amount, 9)
-	assert.equal(shortage.summary.hasPrimaryShortage, true)
-	assert.equal(shortage.summary.totalShortageQty, 1)
-	assert.equal(shortage.summary.canPostWeightExcess, true)
-	assert.match(shortage.summary.amountNotes[0], /₹10\.00 → ₹9\.00 \(@ ₹1\.00\)/)
+	// Full transfer (10 of 10 Kg): allowed, nothing left pending.
+	const full = compareDcCompletionGroups(baselineRows, makeGroups(10, 2, 1))
+	assert.equal(full.summary.hasPartial, false)
+	assert.equal(full.summary.totalReceivingQty, 10)
+	assert.equal(full.summary.totalRemainingQty, 0)
+	assert.equal(full.summary.canSubmit, true)
 
-	// Zero actual qty -> rejected as invalid.
-	const zeroQty = compareDcCompletionGroups(baselineRows, makeGroups(0, 1, 1))
-	assert.equal(zeroQty.summary.hasInvalid, true)
-	assert.equal(zeroQty.summary.canPostWeightExcess, false)
+	// Exceeds pending (11 > 10 Kg): blocked.
+	const excess = compareDcCompletionGroups(baselineRows, makeGroups(11, 2, 1))
+	assert.equal(excess.summary.hasExceedsPending, true)
+	assert.equal(excess.summary.canSubmit, false)
+	assert.match(excess.summary.exceedsPendingNotes[0], /11 exceeds pending 10/)
 
-	// Missing Roll (0 Rolls < 1 Roll) -> blocks weight-only adjustment.
-	const missingRoll = compareDcCompletionGroups(baselineRows, makeGroups(9, 0, 1))
-	assert.equal(missingRoll.summary.hasShortageSecondary, true)
-	assert.equal(missingRoll.summary.canPostWeightExcess, false)
-
-	// Extra Roll (2 Rolls > 1 Roll) -> blocks and asks for second DC.
-	const extraRoll = compareDcCompletionGroups(baselineRows, makeGroups(11, 2, 1))
-	assert.equal(extraRoll.summary.hasExtraSecondary, true)
-	assert.equal(extraRoll.summary.canPostWeightExcess, false)
+	// All-zero qty: blocked.
+	const zeroQty = compareDcCompletionGroups(baselineRows, makeGroups(0, 0, 1))
+	assert.equal(zeroQty.summary.allZero, true)
+	assert.equal(zeroQty.summary.canSubmit, false)
 })
 
-test("DC Completion edits inline without mutating unit rate, preserves secondary UOM, and uses no extra popup", () => {
+test("DC/GRN Completion supports inline partial transfer without extra popup", () => {
 	assert.equal(
 		existsSync(new URL("../src/departments/fabric-store/DcActualReceiptDialog.vue", import.meta.url)),
 		false,
@@ -89,13 +79,14 @@ test("DC Completion edits inline without mutating unit rate, preserves secondary
 	const composer = readFileSync(new URL("../src/components/stock/StockItemComposer.vue", import.meta.url), "utf8")
 	assert.match(composer, /v-if="inlineEditable"/)
 	assert.match(composer, /isCompletionPurpose = computed\(\(\) => \["DC Completion", "GRN Completion"\]\.includes\(props\.purpose\)\)/)
-	assert.match(composer, /!isCompletionPurpose\.value/)
+	assert.match(composer, /v-if="inlineEditable && rowOffersSecondary\(row\)"/)
 
 	const dialog = readFileSync(new URL("../src/departments/fabric-store/FabricStockOperationDialog.vue", import.meta.url), "utf8")
 	assert.match(dialog, /:inline-editable="operation === 'stock_entry' && \(!editor\.protected_completion \|\| isCompletionEntry\)"/)
 	assert.match(dialog, /isGrnCompletion/)
 	assert.match(dialog, /compareDcCompletionGroups/)
-	assert.match(dialog, /create a second \{\{ completionSourceLabel \}\}/)
+	assert.match(dialog, /hasExceedsPending/)
+	assert.match(dialog, /Partial transfer:/)
 	assert.doesNotMatch(dialog, /syncDcCompletionRates/)
 	assert.doesNotMatch(dialog, /DcActualReceiptDialog/)
 	assert.doesNotMatch(dialog, /postDcWeightExcess/)

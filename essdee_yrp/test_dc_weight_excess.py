@@ -1,9 +1,10 @@
-from unittest.mock import MagicMock, patch
+from unittest.mock import patch
 
 import frappe
 from frappe.tests import UnitTestCase
 
 from essdee_yrp.dc_weight_excess import (
+	apply_completion_weight_edits,
 	apply_dc_completion_weight_edits,
 	validate_dc_completion_row_secondary,
 )
@@ -12,10 +13,10 @@ from essdee_yrp.secondary_uom.rule import SecondaryUOMs
 
 
 class TestDcCompletionWeightAndRateAdjustment(UnitTestCase):
-	def _dc_row(self, delivered=10.0, done=0.0, rolls=1):
+	def _dc_row(self, name="DCI-1", item="FABRIC-22", delivered=10.0, done=0.0, rolls=2):
 		return frappe._dict(
-			name="DCI-1",
-			item_variant="FABRIC-22",
+			name=name,
+			item_variant=item,
 			delivered_quantity=delivered,
 			ste_delivered_quantity=done,
 			uom="Kg",
@@ -26,51 +27,54 @@ class TestDcCompletionWeightAndRateAdjustment(UnitTestCase):
 			secondary_quantities=f'[{{"uom":"Roll","qty":{rolls}}}]',
 		)
 
-	def _completion_doc(self, qty=10.0, rolls=1, rate=1.0):
-		row = frappe._dict(
-			name="STED-1",
-			idx=1,
-			item="FABRIC-22",
-			qty=qty,
-			stock_qty=qty,
-			uom="Kg",
-			stock_uom="Kg",
-			conversion_factor=1.0,
-			rate=rate,
-			stock_uom_rate=rate,
-			amount=qty * rate,
-			against="YRP Delivery Challan Item",
-			against_id_detail="DCI-1",
-			lot="LOT-1",
-			received_type="Accepted",
-			secondary_quantities=f'[{{"uom":"Roll","qty":{rolls}}}]',
-		)
+	def _completion_doc(self, rows=None, *, purpose="DC Completion", against="YRP Delivery Challan", against_id="DC-1"):
+		if rows is None:
+			rows = [
+				frappe._dict(
+					name="STED-1",
+					idx=1,
+					item="FABRIC-22",
+					qty=10.0,
+					stock_qty=10.0,
+					uom="Kg",
+					stock_uom="Kg",
+					conversion_factor=1.0,
+					rate=1.0,
+					stock_uom_rate=1.0,
+					amount=10.0,
+					against="YRP Delivery Challan Item",
+					against_id_detail="DCI-1",
+					lot="LOT-1",
+					received_type="Accepted",
+					secondary_quantities='[{"uom":"Roll","qty":2}]',
+				)
+			]
 		doc = EssdeeYRPStockEntry(
 			{
 				"doctype": "YRP Stock Entry",
 				"name": "STE-COMP-1",
-				"purpose": "DC Completion",
-				"against": "YRP Delivery Challan",
-				"against_id": "DC-1",
+				"purpose": purpose,
+				"against": against,
+				"against_id": against_id,
 				"from_warehouse": "Seed Transit",
 				"to_warehouse": "Cutting Warehouse",
 				"posting_date": "2026-12-25",
 				"posting_time": "10:00:00",
 			}
 		)
-		doc.items = [row]
+		doc.items = rows
 		return doc
 
-	def test_apply_dc_completion_weight_edits_allows_add_and_reduce_when_secondary_matches(self):
+	def test_apply_completion_edits_supports_partial_transfer_and_proportional_secondary(self):
 		rule = SecondaryUOMs([{"uom": "Roll", "is_mandatory": 1, "is_default": 0}])
-		dc_doc = frappe._dict(name="DC-1", items=[self._dc_row(delivered=10.0, rolls=1)])
-		doc = self._completion_doc(qty=10.0, rolls=1, rate=1.0)
+		dc_doc = frappe._dict(name="DC-1", items=[self._dc_row(delivered=10.0, done=0.0, rolls=2)])
+		doc = self._completion_doc()
 		doc.item_details = "stale-ui-json"
 
 		ungrouped = [
 			{
 				"item": "FABRIC-22",
-				"qty": 11.0,
+				"qty": 6.0,
 				"lot": "LOT-1",
 				"received_type": "Accepted",
 				"secondary_quantities": [{"uom": "Roll", "qty": 1}],
@@ -85,48 +89,105 @@ class TestDcCompletionWeightAndRateAdjustment(UnitTestCase):
 			changed = apply_dc_completion_weight_edits(doc, [{"items": []}])
 
 		self.assertTrue(changed)
-		self.assertAlmostEqual(doc.items[0].qty, 11.0)
+		self.assertAlmostEqual(doc.items[0].qty, 6.0)
+		self.assertEqual(doc.items[0].secondary_uom, "Roll")
+		self.assertAlmostEqual(doc.items[0].secondary_qty, 1.0)
 		self.assertIsNone(doc.item_details)
 
-		# Reducing to 9 kg with the same 1 Roll is also allowed.
-		ungrouped[0]["qty"] = 9.0
+	def test_apply_completion_edits_supports_optional_secondary_uom_editing(self):
+		optional_rule = SecondaryUOMs([{"uom": "Roll", "is_mandatory": 0, "is_default": 1}])
+		dc_doc = frappe._dict(name="DC-1", items=[self._dc_row(delivered=10.0, done=0.0, rolls=2)])
+		doc = self._completion_doc()
+		ungrouped = [
+			{
+				"item": "FABRIC-22",
+				"qty": 5.0,
+				"lot": "LOT-1",
+				"received_type": "Accepted",
+				"secondary_quantities": [{"uom": "Roll", "qty": 1}],
+			}
+		]
+		with (
+			patch("essdee_yrp.dc_weight_excess.get_dimension_fieldnames", return_value=["lot", "received_type"]),
+			patch("essdee_yrp.dc_weight_excess.ungroup_items_from_ui", return_value=ungrouped),
+			patch("essdee_yrp.dc_weight_excess.get_variant_secondary_uoms", return_value=optional_rule),
+			patch.object(frappe, "get_doc", return_value=dc_doc),
+		):
+			changed = apply_dc_completion_weight_edits(doc, [{"items": []}])
+
+		self.assertTrue(changed)
+		self.assertAlmostEqual(doc.items[0].qty, 5.0)
+		self.assertEqual(doc.items[0].secondary_uom, "Roll")
+		self.assertAlmostEqual(doc.items[0].secondary_qty, 1.0)
+
+	def test_apply_completion_edits_rejects_qty_above_pending(self):
+		rule = SecondaryUOMs([{"uom": "Roll", "is_mandatory": 1, "is_default": 0}])
+		dc_doc = frappe._dict(name="DC-1", items=[self._dc_row(delivered=10.0, done=4.0, rolls=2)])
+		doc = self._completion_doc()
+		doc.items[0].qty = 6.0
+
+		ungrouped = [
+			{
+				"item": "FABRIC-22",
+				"qty": 7.0,
+				"lot": "LOT-1",
+				"received_type": "Accepted",
+				"secondary_quantities": [{"uom": "Roll", "qty": 1}],
+			}
+		]
+		with (
+			patch("essdee_yrp.dc_weight_excess.get_dimension_fieldnames", return_value=["lot", "received_type"]),
+			patch("essdee_yrp.dc_weight_excess.ungroup_items_from_ui", return_value=ungrouped),
+			patch("essdee_yrp.dc_weight_excess.get_variant_secondary_uoms", return_value=rule),
+			patch.object(frappe, "get_doc", return_value=dc_doc),
+			self.assertRaisesRegex(frappe.ValidationError, "exceeds remaining pending Transit quantity"),
+		):
+			apply_dc_completion_weight_edits(doc, [{"items": []}])
+
+	def test_apply_completion_edits_omits_zero_rows_and_keeps_positive_rows(self):
+		rule = SecondaryUOMs([])
+		dc_doc = frappe._dict(
+			name="DC-1",
+			items=[
+				self._dc_row(name="DCI-1", item="FABRIC-22", delivered=10.0, done=0.0, rolls=0),
+				self._dc_row(name="DCI-2", item="FABRIC-24", delivered=8.0, done=0.0, rolls=0),
+			],
+		)
+		doc = self._completion_doc(
+			rows=[
+				frappe._dict(name="STED-1", idx=1, item="FABRIC-22", qty=10.0, against_id_detail="DCI-1", lot="LOT-1", received_type="Accepted"),
+				frappe._dict(name="STED-2", idx=2, item="FABRIC-24", qty=8.0, against_id_detail="DCI-2", lot="LOT-1", received_type="Accepted"),
+			]
+		)
+		ungrouped = [
+			{"item": "FABRIC-22", "qty": 0.0, "lot": "LOT-1", "received_type": "Accepted"},
+			{"item": "FABRIC-24", "qty": 5.0, "lot": "LOT-1", "received_type": "Accepted"},
+		]
 		with (
 			patch("essdee_yrp.dc_weight_excess.get_dimension_fieldnames", return_value=["lot", "received_type"]),
 			patch("essdee_yrp.dc_weight_excess.ungroup_items_from_ui", return_value=ungrouped),
 			patch("essdee_yrp.dc_weight_excess.get_variant_secondary_uoms", return_value=rule),
 			patch.object(frappe, "get_doc", return_value=dc_doc),
 		):
-			changed_reduce = apply_dc_completion_weight_edits(doc, [{"items": []}])
+			changed = apply_completion_weight_edits(doc, [{"items": []}])
 
-		self.assertTrue(changed_reduce)
-		self.assertAlmostEqual(doc.items[0].qty, 9.0)
+		self.assertTrue(changed)
+		self.assertEqual(len(doc.items), 1)
+		self.assertEqual(doc.items[0].item, "FABRIC-24")
+		self.assertAlmostEqual(doc.items[0].qty, 5.0)
+		self.assertEqual(doc.items[0].idx, 1)
 
-	def test_validate_secondary_rejects_extra_roll_and_missing_roll(self):
+	def test_all_zero_actual_qty_is_rejected_on_completion(self):
 		rule = SecondaryUOMs([{"uom": "Roll", "is_mandatory": 1, "is_default": 0}])
-		dc_row = self._dc_row(delivered=10.0, rolls=1)
-		with (
-			patch("essdee_yrp.dc_weight_excess.get_variant_secondary_uoms", return_value=rule),
-			self.assertRaisesRegex(frappe.ValidationError, "second Delivery Challan"),
-		):
-			validate_dc_completion_row_secondary(dc_row, [{"uom": "Roll", "qty": 2}], item_variant="FABRIC-22")
-
-		with (
-			patch("essdee_yrp.dc_weight_excess.get_variant_secondary_uoms", return_value=rule),
-			self.assertRaisesRegex(frappe.ValidationError, "secondary UOM quantity is unchanged"),
-		):
-			validate_dc_completion_row_secondary(dc_row, [{"uom": "Roll", "qty": 0}], item_variant="FABRIC-22")
-
-	def test_zero_actual_qty_is_rejected_on_dc_completion(self):
-		rule = SecondaryUOMs([{"uom": "Roll", "is_mandatory": 1, "is_default": 0}])
-		dc_doc = frappe._dict(name="DC-1", items=[self._dc_row(delivered=10.0, rolls=1)])
-		doc = self._completion_doc(qty=10.0, rolls=1)
+		dc_doc = frappe._dict(name="DC-1", items=[self._dc_row(delivered=10.0, rolls=2)])
+		doc = self._completion_doc()
 		ungrouped = [
 			{
 				"item": "FABRIC-22",
 				"qty": 0.0,
 				"lot": "LOT-1",
 				"received_type": "Accepted",
-				"secondary_quantities": [{"uom": "Roll", "qty": 1}],
+				"secondary_quantities": [{"uom": "Roll", "qty": 0}],
 			}
 		]
 		with (
@@ -138,231 +199,84 @@ class TestDcCompletionWeightAndRateAdjustment(UnitTestCase):
 		):
 			apply_dc_completion_weight_edits(doc, [{"items": []}])
 
-	def test_on_submit_keeps_unit_rate_and_scales_total_amount_on_excess(self):
-		# DC sent 10 Kg @ 1 (total = 10); received 11 Kg -> unit rate stays 1, total amount becomes 11.
-		doc = self._completion_doc(qty=11.0, rolls=1, rate=1.0)
-		sle_calls = []
-
-		def fake_make_sl_entries(entries, return_details=False, force_inline=False, cancel=False):
-			sle_calls.append(entries)
-			if len(sle_calls) == 1:
-				return {
-					"entries": {
-						"STED-1": {"sle": "SLE-OUT-1", "qty": 10.0, "value": 10.0, "rate": 1.0}
-					}
-				}
-			return {"entries": {"STED-1": {"sle": "SLE-IN-1", "qty": 11.0, "value": 11.0, "rate": 1.0}}}
-
-		dc_doc = frappe._dict(
-			name="DC-1",
-			total_delivered_qty=10.0,
-			ste_transferred=0.0,
-			items=[self._dc_row(delivered=10.0, done=0.0, rolls=1)],
-		)
-		dc_doc.add_comment = MagicMock()
+	def test_validate_secondary_allows_partial_and_rejects_extra_or_zero_rolls(self):
+		rule = SecondaryUOMs([{"uom": "Roll", "is_mandatory": 1, "is_default": 0}])
+		dc_row = self._dc_row(delivered=10.0, rolls=2)
+		with patch("essdee_yrp.dc_weight_excess.get_variant_secondary_uoms", return_value=rule):
+			# Partial (1 of 2 rolls) is valid
+			validate_dc_completion_row_secondary(dc_row, [{"uom": "Roll", "qty": 1}], item_variant="FABRIC-22")
 
 		with (
-			patch.object(frappe.db, "get_value", return_value=(10.0, 0.0)),
-			patch.object(frappe.db, "get_single_value", return_value="Seed Transit"),
-			patch.object(frappe.db, "set_value") as set_value_mock,
-			patch.object(frappe, "get_doc", return_value=dc_doc),
-			patch("yrp.stock.dimensions.get_stock_dimensions", return_value=[{"fieldname": "lot"}, {"fieldname": "received_type"}]),
-			patch("essdee_yrp.overrides.stock_entry.get_job_worker_stock_variant", side_effect=lambda _doc, item: item),
-			patch("yrp.stock.stock_ledger.make_sl_entries", side_effect=fake_make_sl_entries),
+			patch("essdee_yrp.dc_weight_excess.get_variant_secondary_uoms", return_value=rule),
+			self.assertRaisesRegex(frappe.ValidationError, "second Delivery Challan"),
 		):
-			doc.on_submit()
-
-		self.assertEqual(len(sle_calls), 2)
-		outgoing_sle = sle_calls[0][0]
-		incoming_sle = sle_calls[1][0]
-		self.assertEqual(outgoing_sle["warehouse"], "Seed Transit")
-		self.assertAlmostEqual(outgoing_sle["qty"], -10.0)
-		self.assertEqual(incoming_sle["warehouse"], "Cutting Warehouse")
-		self.assertAlmostEqual(incoming_sle["qty"], 11.0)
-		self.assertAlmostEqual(incoming_sle["rate"], 1.0, places=6)
-		self.assertAlmostEqual(doc.items[0].rate, 1.0, places=6)
-		self.assertAlmostEqual(doc.items[0].amount, 11.0, places=6)
-		self.assertAlmostEqual(doc.total_amount, 11.0, places=6)
-		dc_updates = [call for call in set_value_mock.call_args_list if call.args[0] == "YRP Delivery Challan"]
-		self.assertEqual(len(dc_updates), 1)
-		self.assertAlmostEqual(dc_updates[0].args[2]["ste_transferred"], 10.0)
-		self.assertEqual(dc_updates[0].args[2]["transfer_complete"], 1)
-		dc_doc.add_comment.assert_called_once()
-
-	def test_on_submit_keeps_unit_rate_and_scales_total_amount_on_shortage(self):
-		# DC sent 10 Kg @ 1 (total = 10); received 9 Kg -> unit rate stays 1, total amount becomes 9.
-		doc = self._completion_doc(qty=9.0, rolls=1, rate=1.0)
-		sle_calls = []
-
-		def fake_make_sl_entries(entries, return_details=False, force_inline=False, cancel=False):
-			sle_calls.append(entries)
-			if len(sle_calls) == 1:
-				return {
-					"entries": {
-						"STED-1": {"sle": "SLE-OUT-2", "qty": 10.0, "value": 10.0, "rate": 1.0}
-					}
-				}
-			return {"entries": {"STED-1": {"sle": "SLE-IN-2", "qty": 9.0, "value": 9.0, "rate": 1.0}}}
-
-		dc_doc = frappe._dict(
-			name="DC-1",
-			total_delivered_qty=10.0,
-			ste_transferred=0.0,
-			items=[self._dc_row(delivered=10.0, done=0.0, rolls=1)],
-		)
-		dc_doc.add_comment = MagicMock()
+			validate_dc_completion_row_secondary(dc_row, [{"uom": "Roll", "qty": 3}], item_variant="FABRIC-22")
 
 		with (
-			patch.object(frappe.db, "get_value", return_value=(10.0, 0.0)),
-			patch.object(frappe.db, "get_single_value", return_value="Seed Transit"),
-			patch.object(frappe.db, "set_value"),
-			patch.object(frappe, "get_doc", return_value=dc_doc),
-			patch("yrp.stock.dimensions.get_stock_dimensions", return_value=[{"fieldname": "lot"}, {"fieldname": "received_type"}]),
-			patch("essdee_yrp.overrides.stock_entry.get_job_worker_stock_variant", side_effect=lambda _doc, item: item),
-			patch("yrp.stock.stock_ledger.make_sl_entries", side_effect=fake_make_sl_entries),
+			patch("essdee_yrp.dc_weight_excess.get_variant_secondary_uoms", return_value=rule),
+			self.assertRaisesRegex(frappe.ValidationError, "greater than zero"),
 		):
-			doc.on_submit()
+			validate_dc_completion_row_secondary(dc_row, [{"uom": "Roll", "qty": 0}], item_variant="FABRIC-22")
 
-		self.assertAlmostEqual(sle_calls[0][0]["qty"], -10.0)
-		self.assertAlmostEqual(sle_calls[1][0]["qty"], 9.0)
-		self.assertAlmostEqual(sle_calls[1][0]["rate"], 1.0, places=6)
-		self.assertAlmostEqual(doc.items[0].rate, 1.0, places=6)
-		self.assertAlmostEqual(doc.items[0].amount, 9.0, places=6)
-		self.assertAlmostEqual(doc.total_amount, 9.0, places=6)
+	def test_validate_secondary_multiple_managed_uoms_allows_any_one_positive(self):
+		multi_rule = SecondaryUOMs(
+			[
+				{"uom": "Roll", "is_mandatory": 1, "is_default": 0},
+				{"uom": "Bag", "is_mandatory": 1, "is_default": 0},
+			]
+		)
+		dc_row = self._dc_row(delivered=10.0, rolls=2)
+		with patch("essdee_yrp.dc_weight_excess.get_variant_secondary_uoms", return_value=multi_rule):
+			# Only Roll > 0 (Bag = 0) passes.
+			validate_dc_completion_row_secondary(
+				dc_row,
+				[{"uom": "Roll", "qty": 1}, {"uom": "Bag", "qty": 0}],
+				item_variant="FABRIC-22",
+			)
+			# Only Bag > 0 (Roll = 0) passes.
+			validate_dc_completion_row_secondary(
+				dc_row,
+				[{"uom": "Roll", "qty": 0}, {"uom": "Bag", "qty": 1}],
+				item_variant="FABRIC-22",
+			)
+			# Both 0 fails with "Roll or Bag".
+			with self.assertRaisesRegex(frappe.ValidationError, "Roll or Bag"):
+				validate_dc_completion_row_secondary(
+					dc_row,
+					[{"uom": "Roll", "qty": 0}, {"uom": "Bag", "qty": 0}],
+					item_variant="FABRIC-22",
+				)
 
-	def test_on_submit_rejects_zero_valuation_transit_on_weight_adjustment(self):
-		doc = self._completion_doc(qty=11.0, rolls=1, rate=0.0)
+	def test_partial_grn_completion_updates_ste_received_qty_and_leaves_remaining_pending(self):
+		grn_row = frappe._dict(name="GRNI-1", item_variant="FABRIC-22", quantity=10.0, ste_received_quantity=0.0)
+		ste = self._completion_doc(
+			rows=[
+				frappe._dict(
+					name="STED-G1",
+					idx=1,
+					item="FABRIC-22",
+					qty=6.0,
+					stock_qty=6.0,
+					against="YRP Goods Received Note Item",
+					against_id_detail="GRNI-1",
+				)
+			],
+			purpose="GRN Completion",
+			against="YRP Goods Received Note",
+			against_id="GRN-1",
+		)
+		# Over-pending is rejected on GRN Completion.
+		ste.items[0].qty = 11.0
 		with (
-			patch.object(frappe.db, "get_value", return_value=(10.0, 0.0)),
-			patch.object(frappe.db, "get_single_value", return_value="Seed Transit"),
-			patch("yrp.stock.dimensions.get_stock_dimensions", return_value=[{"fieldname": "lot"}, {"fieldname": "received_type"}]),
-			patch("essdee_yrp.overrides.stock_entry.get_job_worker_stock_variant", side_effect=lambda _doc, item: item),
-			patch(
-				"yrp.stock.stock_ledger.make_sl_entries",
-				return_value={"entries": {"STED-1": {"sle": "SLE-OUT-0", "qty": 10.0, "value": 0.0, "rate": 0.0}}},
-			),
-			self.assertRaisesRegex(frappe.ValidationError, "Valuation rate"),
+			patch.object(frappe.db, "get_value", return_value=grn_row),
+			self.assertRaisesRegex(frappe.ValidationError, "exceeds remaining pending"),
 		):
-			doc.on_submit()
+			ste.validate_grn_completion_pending()
 
-	def test_on_cancel_reverses_asymmetric_transit_and_destination_sles_and_dc_progress(self):
-		doc = self._completion_doc(qty=11.0, rolls=1, rate=1.0)
-		live_sles = [
-			frappe._dict(
-				name="SLE-OUT-1",
-				item="FABRIC-22",
-				warehouse="Seed Transit",
-				uom="Kg",
-				voucher_type="YRP Stock Entry",
-				voucher_no="STE-COMP-1",
-				voucher_detail_no="STED-1",
-				posting_date="2026-12-25",
-				posting_time="10:00:00",
-				qty=-10.0,
-				rate=0.0,
-				outgoing_rate=1.0,
-				lot="LOT-1",
-				received_type="Accepted",
-			),
-			frappe._dict(
-				name="SLE-IN-1",
-				item="FABRIC-22",
-				warehouse="Cutting Warehouse",
-				uom="Kg",
-				voucher_type="YRP Stock Entry",
-				voucher_no="STE-COMP-1",
-				voucher_detail_no="STED-1",
-				posting_date="2026-12-25",
-				posting_time="10:00:00",
-				qty=11.0,
-				rate=1.0,
-				outgoing_rate=0.0,
-				lot="LOT-1",
-				received_type="Accepted",
-			),
-		]
-		dc_doc = frappe._dict(
-			name="DC-1",
-			total_delivered_qty=10.0,
-			ste_transferred=10.0,
-			items=[self._dc_row(delivered=10.0, done=10.0, rolls=1)],
-		)
-		captured = []
-		with (
-			patch.object(frappe, "get_all", return_value=live_sles),
-			patch.object(frappe, "get_doc", return_value=dc_doc),
-			patch.object(frappe.db, "set_value") as set_value_mock,
-			patch("yrp.stock.dimensions.get_stock_dimensions", return_value=[{"fieldname": "lot"}, {"fieldname": "received_type"}]),
-			patch("yrp.stock.stock_ledger.validate_ledger_reversal"),
-			patch("yrp.stock.stock_ledger.validate_ledger_reversed"),
-			patch("yrp.stock.stock_ledger.make_sl_entries", side_effect=lambda entries, cancel=False: captured.append((entries, cancel))),
-		):
-			doc.on_cancel()
-
-		self.assertEqual(len(captured), 1)
-		cancel_entries, cancel_flag = captured[0]
-		self.assertTrue(cancel_flag)
-		self.assertAlmostEqual(cancel_entries[0]["qty"], 10.0)
-		self.assertAlmostEqual(cancel_entries[0]["rate"], 1.0)
-		self.assertAlmostEqual(cancel_entries[1]["qty"], -11.0)
-		self.assertAlmostEqual(cancel_entries[1]["outgoing_rate"], 1.0)
-		dc_updates = [call for call in set_value_mock.call_args_list if call.args[0] == "YRP Delivery Challan"]
-		self.assertAlmostEqual(dc_updates[0].args[2]["ste_transferred"], 0.0)
-		self.assertEqual(dc_updates[0].args[2]["transfer_complete"], 0)
-
-	def test_grn_completion_supports_inline_qty_edit_keeps_unit_rate_and_completes_grn(self):
-		grn_row = frappe._dict(
-			name="GRNI-1",
-			item_variant="FABRIC-22",
-			quantity=10.0,
-			ste_received_quantity=0.0,
-			uom="Kg",
-			stock_uom="Kg",
-			conversion_factor=1.0,
-			lot="LOT-1",
-			received_type="Accepted",
-			secondary_quantities='[{"uom":"Roll","qty":1}]',
-		)
-		row = frappe._dict(
-			name="STED-G1",
-			idx=1,
-			item="FABRIC-22",
-			qty=11.0,
-			stock_qty=11.0,
-			uom="Kg",
-			stock_uom="Kg",
-			conversion_factor=1.0,
-			rate=1.0,
-			stock_uom_rate=1.0,
-			amount=11.0,
-			against="YRP Goods Received Note Item",
-			against_id_detail="GRNI-1",
-			lot="LOT-1",
-			received_type="Accepted",
-			secondary_quantities='[{"uom":"Roll","qty":1}]',
-		)
-		doc = EssdeeYRPStockEntry(
-			{
-				"doctype": "YRP Stock Entry",
-				"name": "STE-GRN-COMP-1",
-				"purpose": "GRN Completion",
-				"against": "YRP Goods Received Note",
-				"against_id": "GRN-1",
-				"from_warehouse": "Seed Transit",
-				"to_warehouse": "Main Store",
-				"posting_date": "2026-12-25",
-				"posting_time": "10:00:00",
-			}
-		)
-		doc.items = [row]
-
-		sle_calls = []
-
-		def fake_make_sl_entries(entries, return_details=False, force_inline=False, cancel=False):
-			sle_calls.append(entries)
-			if len(sle_calls) == 1:
-				return {"entries": {"STED-G1": {"sle": "SLE-GOUT-1", "qty": 10.0, "value": 10.0, "rate": 1.0}}}
-			return {"entries": {"STED-G1": {"sle": "SLE-GIN-1", "qty": 11.0, "value": 11.0, "rate": 1.0}}}
+		# Partial 6 of 10 passes validation and updates ste_received_quantity to 6 with transfer_complete = 0.
+		ste.items[0].qty = 6.0
+		with patch.object(frappe.db, "get_value", return_value=grn_row):
+			ste.validate_grn_completion_pending()
 
 		grn_doc = frappe._dict(
 			name="GRN-1",
@@ -371,25 +285,30 @@ class TestDcCompletionWeightAndRateAdjustment(UnitTestCase):
 			items=[grn_row],
 			sd_loose_piece_items=[],
 		)
-		grn_doc.add_comment = MagicMock()
-
 		with (
-			patch.object(frappe.db, "get_value", return_value=(10.0, 0.0)),
-			patch.object(frappe.db, "get_single_value", return_value="Seed Transit"),
-			patch.object(frappe.db, "set_value") as set_value_mock,
 			patch.object(frappe, "get_doc", return_value=grn_doc),
-			patch("yrp.stock.dimensions.get_stock_dimensions", return_value=[{"fieldname": "lot"}, {"fieldname": "received_type"}]),
-			patch("essdee_yrp.overrides.stock_entry.get_job_worker_stock_variant", side_effect=lambda _doc, item: item),
-			patch("yrp.stock.stock_ledger.make_sl_entries", side_effect=fake_make_sl_entries),
+			patch.object(frappe.db, "set_value") as set_value_mock,
 		):
-			doc.on_submit()
+			ste.update_grn_completion(cancel=False)
 
-		self.assertAlmostEqual(sle_calls[0][0]["qty"], -10.0)
-		self.assertAlmostEqual(sle_calls[1][0]["qty"], 11.0)
-		self.assertAlmostEqual(sle_calls[1][0]["rate"], 1.0, places=6)
-		self.assertAlmostEqual(doc.items[0].amount, 11.0, places=6)
+		self.assertIn(
+			("YRP Goods Received Note Item", "GRNI-1", "ste_received_quantity", 6.0),
+			[call.args for call in set_value_mock.call_args_list],
+		)
 		grn_updates = [call for call in set_value_mock.call_args_list if call.args[0] == "YRP Goods Received Note"]
 		self.assertEqual(len(grn_updates), 1)
-		self.assertAlmostEqual(grn_updates[0].args[2]["ste_transferred"], 10.0)
-		self.assertEqual(grn_updates[0].args[2]["transfer_complete"], 1)
-		grn_doc.add_comment.assert_called_once()
+		self.assertAlmostEqual(grn_updates[0].args[2]["ste_transferred"], 6.0)
+		self.assertEqual(grn_updates[0].args[2]["transfer_complete"], 0)
+
+		# Second partial transfer of remaining 4 completes the GRN (ste_transferred=10, transfer_complete=1).
+		grn_doc.ste_transferred = 6.0
+		ste.items[0].qty = 4.0
+		with (
+			patch.object(frappe, "get_doc", return_value=grn_doc),
+			patch.object(frappe.db, "set_value") as set_value_mock2,
+		):
+			ste.update_grn_completion(cancel=False)
+
+		grn_updates2 = [call for call in set_value_mock2.call_args_list if call.args[0] == "YRP Goods Received Note"]
+		self.assertAlmostEqual(grn_updates2[0].args[2]["ste_transferred"], 10.0)
+		self.assertEqual(grn_updates2[0].args[2]["transfer_complete"], 1)
