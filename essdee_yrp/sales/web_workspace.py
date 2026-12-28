@@ -667,7 +667,7 @@ def execute_production_order_command(
 		if location and location not in LOCATION_OPTIONS:
 			frappe.throw(_("Location must be one of: {0}.").format(", ".join(LOCATION_OPTIONS)))
 		doc.set("location", location or None)
-		doc.save()
+		doc.save(ignore_permissions=True)
 		return get_production_order_workspace(name)
 	if command == "cancel":
 		doc.check_permission("cancel")
