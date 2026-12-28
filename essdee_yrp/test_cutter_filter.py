@@ -78,11 +78,44 @@ class TestCutterFilter(UnitTestCase):
 				"essdee_yrp.cutter_filter.resolve_cutting_unit_context",
 				return_value={"cutting_location": "Chengapalli Cutting", "supplier": "SUP-1", "supplier_name": "Seed Cutting Unit"},
 			),
+			patch("essdee_yrp.cutter_filter.is_simple_cutting_unit", return_value=True),
 			patch("essdee_yrp.cutter_filter.get_cutter_records", return_value=records),
 		):
 			validate_cutter_for_unit("Cutter A", supplier="SUP-1")
 			with self.assertRaises(frappe.ValidationError):
 				validate_cutter_for_unit("Cutter B", supplier="SUP-1")
+
+	def test_existing_units_machine_and_manual_cutting_are_not_filtered(self):
+		from essdee_yrp.cutter_filter import get_cutters_for_unit
+
+		records = [
+			{"name": "Simple Cutter", "employee": "EMP-1", "branch": "Chengapalli", "department": "Cutting", "designation": "Cutter"},
+			{"name": "Legacy Cutter", "employee": "", "branch": "", "department": "", "designation": ""},
+		]
+		with (
+			patch("essdee_yrp.cutter_filter.get_cutter_records", return_value=records),
+			patch("essdee_yrp.cutter_filter.get_simple_cutting_locations", return_value={"Chengapalli Cutting", "Kunnathur Cutting"}),
+			patch("essdee_yrp.cutter_filter.get_unit_location", return_value=None),
+		):
+			# Machine Cutting and Manual Cutting return all cutters unfiltered, even when Simple Cutting has Employee mappings.
+			self.assertEqual(
+				get_cutters_for_unit(cutting_location="Machine Cutting"),
+				["Simple Cutter", "Legacy Cutter"],
+			)
+			self.assertEqual(
+				get_cutters_for_unit(cutting_location="Manual Cutting"),
+				["Simple Cutter", "Legacy Cutter"],
+			)
+			validate_cutter_for_unit("Legacy Cutter", cutting_location="Machine Cutting")
+			validate_cutter_for_unit("Legacy Cutter", cutting_location="Manual Cutting")
+
+			# Simple Cutting unit still filters by Employee mapping.
+			self.assertEqual(
+				get_cutters_for_unit(cutting_location="Chengapalli Cutting"),
+				["Simple Cutter"],
+			)
+			with self.assertRaises(frappe.ValidationError):
+				validate_cutter_for_unit("Legacy Cutter", cutting_location="Chengapalli Cutting")
 
 	def test_get_cutter_records_uses_only_available_cutter_fields_and_live_employee_mapping(self):
 		from essdee_yrp.cutter_filter import get_cutter_records

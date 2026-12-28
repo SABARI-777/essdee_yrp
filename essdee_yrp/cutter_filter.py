@@ -7,7 +7,7 @@ import re
 import frappe
 from frappe import _
 
-from essdee_yrp.cutting.simple.config import get_unit_location
+from essdee_yrp.cutting.simple.config import LOCATION_FIELD, get_unit_location
 
 INACTIVE_EMPLOYEE_STATUSES = {"Left", "Inactive"}
 UNIT_NOISE_WORDS = {
@@ -199,6 +199,33 @@ def filter_cutters_for_unit(
 	return [rec for rec in records if cutter_matches_unit(rec, tokens, full_targets)]
 
 
+def get_simple_cutting_locations() -> set[str]:
+	"""Return all Cutting Locations configured on a Supplier as a Simple Cutting unit."""
+	if not frappe.get_meta("Supplier").has_field(LOCATION_FIELD):
+		return set()
+	rows = frappe.get_all(
+		"Supplier",
+		filters={LOCATION_FIELD: ["is", "set"]},
+		pluck=LOCATION_FIELD,
+		limit_page_length=0,
+	)
+	return {str(loc).strip() for loc in rows if loc and str(loc).strip()}
+
+
+def is_simple_cutting_unit(*, cutting_location=None, supplier=None) -> bool:
+	"""True only when the cutting unit is configured as a Simple Cutting unit.
+
+	Existing units such as Machine Cutting and Manual Cutting are not Simple Cutting units
+	and must continue to see and use all cutters unfiltered.
+	"""
+	if supplier and get_unit_location(supplier):
+		return True
+	loc = (cutting_location or "").strip()
+	if not loc:
+		return False
+	return loc in get_simple_cutting_locations()
+
+
 def get_cutters_for_unit(
 	*,
 	cutting_location=None,
@@ -217,12 +244,18 @@ def get_cutters_for_unit(
 		cutting_order=cutting_order,
 	)
 	records = get_cutter_records()
-	filtered = filter_cutters_for_unit(
-		records,
+	if not is_simple_cutting_unit(
 		cutting_location=ctx["cutting_location"],
 		supplier=ctx["supplier"],
-		supplier_name=ctx["supplier_name"],
-	)
+	):
+		filtered = list(records)
+	else:
+		filtered = filter_cutters_for_unit(
+			records,
+			cutting_location=ctx["cutting_location"],
+			supplier=ctx["supplier"],
+			supplier_name=ctx["supplier_name"],
+		)
 	if with_details:
 		return filtered
 	return [rec["name"] for rec in filtered]
@@ -237,7 +270,7 @@ def validate_cutter_for_unit(
 	cutting_plan=None,
 	cutting_order=None,
 ) -> None:
-	"""Ensure `cutter` belongs to the cutting unit when employee mapping is configured."""
+	"""Ensure `cutter` belongs to the Simple Cutting unit when employee mapping is configured."""
 	if not cutter:
 		return
 	ctx = resolve_cutting_unit_context(
@@ -247,6 +280,11 @@ def validate_cutter_for_unit(
 		cutting_plan=cutting_plan,
 		cutting_order=cutting_order,
 	)
+	if not is_simple_cutting_unit(
+		cutting_location=ctx["cutting_location"],
+		supplier=ctx["supplier"],
+	):
+		return
 	tokens, full_targets = extract_unit_tokens(
 		cutting_location=ctx["cutting_location"],
 		supplier=ctx["supplier"],
