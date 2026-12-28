@@ -222,3 +222,27 @@ class TestLoosePieceGrn(UnitTestCase):
 	def test_unpack_empty_loose_piece_groups_clears_rows(self):
 		doc = frappe._dict(against="YRP Work Order", against_id="WO-1", lot="LOT-1")
 		self.assertEqual(unpack_loose_piece_groups([], doc), [])
+
+	def test_make_loose_piece_stock_ledger_entries_suppresses_zero_valuation_warnings(self):
+		doc = frappe._dict(
+			name="GRN-LP-WARN",
+			is_internal_unit=0,
+			to_warehouse="WH-DEST",
+			sd_loose_piece_items=[
+				frappe._dict(item_variant="ITEM-V1", lot="LOT-1", received_type="Accepted", quantity=4, stock_qty=4, rate=0)
+			],
+		)
+		frappe.local.message_log = [{"message": "Existing info"}]
+
+		def fake_sl(_entries, cancel=False):
+			frappe.local.message_log.append(
+				{"message": "Warning: incoming stock of ITEM-V1 at WH-DEST has zero valuation rate.", "indicator": "orange"}
+			)
+
+		with (
+			patch("essdee_yrp.loose_piece_grn._sle_base", return_value={"item": "ITEM-V1", "lot": "LOT-1", "received_type": "Accepted"}),
+			patch("essdee_yrp.loose_piece_grn.make_sl_entries", side_effect=fake_sl),
+		):
+			make_loose_piece_stock_ledger_entries(doc, cancel=False)
+
+		self.assertEqual(frappe.local.message_log, [{"message": "Existing info"}])

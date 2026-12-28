@@ -790,6 +790,8 @@ def _new_consumption_plan_kind(grn):
 		or grn.get("from_closed_wo_sewing_details")
 	):
 		return None
+	if not (grn.get("items") or []) and (grn.get("sd_loose_piece_items") or []):
+		return None
 	from essdee_yrp.folding_lot import is_folding_lot
 
 	if is_folding_lot(frappe.db.get_value("YRP Work Order", grn.against_id, "lot")):

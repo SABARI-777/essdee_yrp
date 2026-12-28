@@ -220,6 +220,24 @@ def _resolve_receipt_destination(doc) -> str:
 	return destination
 
 
+def _drop_zero_valuation_warnings(start_index: int) -> None:
+	"""Remove zero-valuation-rate alert warnings emitted while posting loose piece SLEs."""
+	log = getattr(frappe.local, "message_log", None)
+	if not log or start_index >= len(log):
+		return
+	kept = []
+	for entry in log[start_index:]:
+		text = ""
+		if isinstance(entry, dict):
+			text = str(entry.get("message") or "")
+		elif isinstance(entry, str):
+			text = entry
+		if "has zero valuation rate." in text:
+			continue
+		kept.append(entry)
+	log[start_index:] = kept
+
+
 def make_loose_piece_stock_ledger_entries(doc, *, cancel: bool = False) -> None:
 	rows = doc.get(LOOSE_PIECE_TABLE) or []
 	if not rows:
@@ -240,7 +258,9 @@ def make_loose_piece_stock_ledger_entries(doc, *, cancel: bool = False) -> None:
 			}
 		)
 	if entries:
+		msg_start = len(getattr(frappe.local, "message_log", None) or [])
 		make_sl_entries(entries, cancel=cancel)
+		_drop_zero_valuation_warnings(msg_start)
 
 
 @frappe.whitelist()
@@ -296,6 +316,8 @@ def make_grn_completion(doc_name: str) -> str:
 			"against_id_detail": item.name,
 			"remarks": item.comments,
 		}
+		if against_doctype == "SD YRP GRN Loose Piece Item" and not flt(item.rate):
+			row_data["allow_zero_valuation_rate"] = 1
 		for fn in dim_fields:
 			if item.meta.get_field(fn):
 				row_data[fn] = item.get(fn)
