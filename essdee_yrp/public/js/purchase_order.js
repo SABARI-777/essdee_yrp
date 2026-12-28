@@ -242,12 +242,14 @@ function fill_production_order_item(dialog, row) {
 /** Row PPO: shown for approval Item Groups; picked PPOs join the Production Orders table at once. */
 frappe.ui.form.on("Purchase Order", {
 	setup(frm) {
+		apply_po_delivery_location_preference(frm);
 		frm.set_query("production_order", "items", (doc, cdt, cdn) => ({
 			query: `${PURCHASE_ORDER_PPO_METHOD}.production_order_query`,
 			filters: { lot: locals[cdt][cdn].lot || "" },
 		}));
 	},
 	refresh(frm) {
+		apply_po_delivery_location_preference(frm);
 		const baseline = frm.__production_order_baseline;
 		if (!baseline || baseline.name !== frm.doc.name || !frm.is_dirty()) {
 			frm.__production_order_baseline = { name: frm.doc.name, names: (frm.doc.production_orders || []).map((row) => row.production_order) };
@@ -297,4 +299,24 @@ function sync_purchase_order_production_orders(frm) {
 	}
 	(frm.doc.production_orders || []).forEach((row, index) => { row.idx = index + 1; });
 	frm.refresh_field("production_orders");
+}
+
+function apply_po_delivery_location_preference(frm) {
+	if (frm.is_new() && !frm.doc.default_delivery_location && !frm.doc.deliver_to_supplier && !frm.__essdee_delivery_location_autofilled) {
+		const mapped = frappe.boot?.essdee_yrp_user_suppliers?.[0];
+		if (mapped) {
+			frm.__essdee_delivery_location_autofilled = true;
+			frm.set_value("default_delivery_location", mapped);
+		}
+	}
+	const preferred = frappe.boot?.essdee_yrp_supplier_preferences?.Supplier;
+	if (!Array.isArray(preferred) || !preferred.length || !frm.fields_dict?.default_delivery_location) return;
+	const own = Array.isArray(frappe.boot?.essdee_yrp_user_suppliers) ? frappe.boot.essdee_yrp_user_suppliers : [];
+	const allowed = [...new Set([...preferred, ...own])];
+	frm.set_query("default_delivery_location", () => ({
+		filters: {
+			is_company_location: frm.doc.deliver_to_supplier ? 0 : 1,
+			name: ["in", allowed],
+		},
+	}));
 }

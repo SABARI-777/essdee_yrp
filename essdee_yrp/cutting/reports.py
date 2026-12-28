@@ -75,6 +75,10 @@ def get_report_permissions():
 		frappe.has_permission("YRP Stock Ledger Entry", ptype="read")
 		and frappe.has_permission("YRP Stock Ledger Entry", ptype="report")
 	)
+	can_read_process_pending = bool(
+		frappe.has_permission("SD YRP Lot", ptype="read")
+		and frappe.has_permission("YRP Work Order", ptype="read")
+	)
 	reports = {
 		"cutting-plans": bool(frappe.has_permission("SD YRP Cutting Plan", ptype="read")),
 		"daily-production": can_read_cutting,
@@ -82,12 +86,17 @@ def get_report_permissions():
 		"multi-ccr": can_read_cutting,
 		"cutting-detail": can_read_cutting,
 		"stock-balance": can_read_stock,
+		"process-pending": can_read_process_pending,
+		"cutter-salary": can_read_cutting,
 	}
 
 	from essdee_yrp.desk_web_reports import department_report_capabilities
 
-	can_view_reports = can_read_cutting or can_read_stock
+	can_view_reports = can_read_cutting or can_read_stock or can_read_process_pending
 	reports.update({key.replace("_", "-"): value["can_read"] for key, value in department_report_capabilities("cutting", can_view_reports).items()})
+	from essdee_yrp.cutting.plan_editor import get_cutting_locations
+
+	reports["cutting_locations"] = get_cutting_locations()
 	return reports
 
 
@@ -1038,7 +1047,7 @@ def _lots_in_category(rows, category):
 
 
 @frappe.whitelist()
-def get_multiccr(open_status=None, lot_list=None, item_list=None, category=None):
+def get_multiccr(open_status=None, lot_list=None, item_list=None, category=None, location=None):
 	require_cutting_report_access()
 	from essdee_yrp.essdee_yrp.doctype.sd_yrp_cutting_plan.sd_yrp_cutting_plan import (
 		_get_recut_print_panel_details,
@@ -1067,12 +1076,12 @@ def get_multiccr(open_status=None, lot_list=None, item_list=None, category=None)
 	output_items = []
 	for lot in lot_rows:
 		lot = lot["name"]
+		cp_filters = {"lot": lot, "docstatus": 1}
+		if location:
+			cp_filters["cutting_location"] = location
 		cp_list = frappe.get_list(
 			"SD YRP Cutting Plan",
-			filters={
-				"lot": lot,
-				"docstatus": 1,
-			},
+			filters=cp_filters,
 			pluck="name",
 			limit_page_length=0,
 		)

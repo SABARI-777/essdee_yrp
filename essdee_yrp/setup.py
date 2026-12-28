@@ -38,6 +38,7 @@ MRP_SCHEMA_ROLES = (
 	"IE Manager",
 	"IE User",
 	"Merch Manager",
+	"Simple Cutting User",
 	"Store Manager",
 	"T & A Admin",
 	"T & A Manager",

@@ -84,6 +84,7 @@
 		<RelatedDocumentWorkspaceDialog v-model:visible="relatedVisible" :doctype="relatedDoctype" :name="relatedName" :source-context="relatedSourceContext" @changed="relatedChanged" @closed="relatedClosed" />
 		<DocumentConfirmationDialog v-model:visible="lifecycleConfirmVisible" :title="lifecycleConfirmTitle" :message="lifecycleConfirmMessage" :confirm-label="lifecycleConfirmLabel" :busy="Boolean(acting)" @confirm="confirmLifecycleAction" />
 		<WorkOrderDuplicateDialog ref="duplicateDialog" />
+		<UpdateProcessCostDialog v-if="capabilities.update_process_cost" v-model:visible="processCostVisible" :work-order="workspace.record?.name || ''" :lot="workspace.record?.lot || ''" @updated="actionChanged" />
 		<FabricStockOperationDialog v-model:visible="materialIssueVisible" operation="stock_entry" :source-context="materialIssueContext" @changed="materialIssueChanged" />
 		<Dialog v-model:visible="grnSourceVisible" modal header="Create Goods Received Note" class="fabric-action-dialog erp-dialog--md" :dismissable-mask="false">
 			<div class="work-order-grn-source">
@@ -125,6 +126,7 @@ import FabricDocumentWorkspace from "./fabric-store/FabricDocumentWorkspace.vue"
 import FabricStockOperationDialog from "./fabric-store/FabricStockOperationDialog.vue"
 import StockDocumentDialog from "./fabric-store/StockDocumentDialog.vue"
 import RelatedDocumentWorkspaceDialog from "./fabric-store/RelatedDocumentWorkspaceDialog.vue"
+import UpdateProcessCostDialog from "./cutting/compacting/UpdateProcessCostDialog.vue"
 import WorkOrderActionPanel from "./fabric-store/WorkOrderActionPanel.vue"
 import WorkOrderActivityRail from "./fabric-store/WorkOrderActivityRail.vue"
 import WorkOrderCorrectionDialog from "./fabric-store/WorkOrderCorrectionDialog.vue"
@@ -164,6 +166,7 @@ const actionVisible = ref(false)
 const correctionVisible = ref(false)
 const recalculateVisible = ref(false)
 const secondaryQtyVisible = ref(false)
+const processCostVisible = ref(false)
 const materialReceiptVisible = ref(false)
 const mrCreateVisible = ref(false)
 const mrDetailVisible = ref(false)
@@ -260,6 +263,7 @@ const workOrderActions = computed(() => {
 		})
 	}
 	add("create_delivery_challan", "Make DC", "pi pi-truck", () => openRelated("YRP Delivery Challan", "", capabilities.value.create_delivery_challan.source_context))
+	add("update_process_cost", "Update Process Cost", "pi pi-indian-rupee", () => { processCostVisible.value = true })
 	add("create_goods_received_note", "Make GRN", "pi pi-plus", beginGoodsReceivedNote)
 	add("calculate_garment", "Calculate Items", "pi pi-calculator", () => openAction("calculate_garment"))
 	add("calculate_fabric", "Calculate Fabric Deliverables", "pi pi-calculator", () => openAction("calculate_fabric"))
@@ -299,7 +303,7 @@ const workOrderActions = computed(() => {
 			: capabilities.value.create_delivery_challan
 				? "create_delivery_challan"
 				: capabilities.value.create_goods_received_note ? "create_goods_received_note" : capabilities.value.amend ? "amend" : ""
-	const preferredKey = actions.some(({ key }) => key === "new_quality_inspection") ? "new_quality_inspection" : primaryKey
+	const preferredKey = capabilities.value.update_process_cost ? "update_process_cost" : actions.some(({ key }) => key === "new_quality_inspection") ? "new_quality_inspection" : primaryKey
 	return actions.map((action) => ({ ...action, primary: action.key === preferredKey }))
 })
 
