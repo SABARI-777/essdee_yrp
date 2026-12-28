@@ -41,6 +41,7 @@
 					/>
 					<span v-if="errors.lot" class="we-field-note we-field-note--bad">{{ errors.lot }}</span>
 					<span v-else-if="selectedLotMeta?.production_detail" class="we-field-note">{{ selectedLotMeta.production_detail }}</span>
+					<span v-else-if="selectedLotMeta?.is_folding_lot" class="we-field-note">Folding Lot</span>
 				</div>
 
 				<div class="we-field">
@@ -262,17 +263,22 @@ const manualAllowedOps = computed(() => {
 	return filtered.length ? filtered : [...MANUAL_OPERATIONS]
 })
 
+const FOLDING_LOT_SAMPLE_ITEM = "Sample Item"
+
 const normalizedLots = computed(() => {
 	const map = new Map()
 	const rawLots = Array.isArray(props.grnOptions?.lots) ? props.grnOptions.lots : []
 	for (const l of rawLots) {
 		if (!l?.name) continue
+		const isFolding = Boolean(l.is_folding_lot)
+		const resolvedItem = l.item || (isFolding ? FOLDING_LOT_SAMPLE_ITEM : "")
 		map.set(l.name, {
 			name: l.name,
-			item: l.item || "",
-			item_name: l.item_name || l.item || "",
+			item: resolvedItem,
+			item_name: l.item_name || resolvedItem,
 			production_detail: l.production_detail || "",
 			work_orders: Array.isArray(l.work_orders) ? l.work_orders : [],
+			is_folding_lot: isFolding,
 			is_set_item: Boolean(l.is_set_item),
 			set_part_count: Number(l.set_part_count) || 1,
 			set_parts: Array.isArray(l.set_parts) ? l.set_parts : [],
@@ -283,8 +289,10 @@ const normalizedLots = computed(() => {
 		if (!c?.lot) continue
 		const existing = map.get(c.lot)
 		if (existing) {
-			if (!existing.item && c.item) existing.item = c.item
-			if (!existing.item_name && (c.item_name || c.item)) existing.item_name = c.item_name || c.item
+			if (!existing.is_folding_lot && c.is_folding_lot) existing.is_folding_lot = Boolean(c.is_folding_lot)
+			const fallbackItem = c.item || (existing.is_folding_lot ? FOLDING_LOT_SAMPLE_ITEM : "")
+			if (!existing.item && fallbackItem) existing.item = fallbackItem
+			if (!existing.item_name && (c.item_name || fallbackItem)) existing.item_name = c.item_name || fallbackItem
 			if (!existing.production_detail && c.production_detail) existing.production_detail = c.production_detail
 			if (!existing.is_set_item && c.is_set_item) existing.is_set_item = Boolean(c.is_set_item)
 			if (existing.set_part_count <= 1 && Number(c.set_part_count) > 1) {
@@ -295,12 +303,15 @@ const normalizedLots = computed(() => {
 			}
 			continue
 		}
+		const isFolding = Boolean(c.is_folding_lot)
+		const resolvedItem = c.item || (isFolding ? FOLDING_LOT_SAMPLE_ITEM : "")
 		map.set(c.lot, {
 			name: c.lot,
-			item: c.item || "",
-			item_name: c.item_name || c.item || "",
+			item: resolvedItem,
+			item_name: c.item_name || resolvedItem,
 			production_detail: c.production_detail || "",
 			work_orders: Array.isArray(c.work_orders) ? c.work_orders : [],
+			is_folding_lot: isFolding,
 			is_set_item: Boolean(c.is_set_item),
 			set_part_count: Number(c.set_part_count) || 1,
 			set_parts: Array.isArray(c.set_parts) ? c.set_parts : [],
@@ -368,10 +379,12 @@ const lotChoices = computed(() => {
 		}
 		seen.add(l.name)
 		const subParts = []
+		if (l.is_folding_lot) subParts.push("Folding Lot")
 		if (l.production_detail) subParts.push(l.production_detail)
 		if (!draft.item && l.item) subParts.push(l.item)
 		list.push({
 			...l,
+			is_folding_lot: Boolean(l.is_folding_lot),
 			is_set_item: Boolean(l.is_set_item),
 			set_part_count: Number(l.set_part_count) || 1,
 			set_parts: Array.isArray(l.set_parts) ? l.set_parts : [],
@@ -386,6 +399,7 @@ const lotChoices = computed(() => {
 			item: draft.item || "",
 			item_name: "",
 			production_detail: "",
+			is_folding_lot: Boolean(seedMatch?.is_folding_lot),
 			is_set_item: Boolean(seedMatch?.is_set_item || Number(seedMatch?.set_part_count) > 1),
 			set_part_count: Number(seedMatch?.set_part_count ?? seedMatch?.uom_factor) || 1,
 			set_parts: Array.isArray(seedMatch?.set_parts) ? seedMatch.set_parts : [],
@@ -530,15 +544,18 @@ function onLotChange(val) {
 	delete errors.lot
 	if (nextLot) {
 		const lotMeta = normalizedLots.value.find((l) => l.name === nextLot)
-		if (lotMeta?.item) {
+		const nextItem = lotMeta?.item || (lotMeta?.is_folding_lot ? FOLDING_LOT_SAMPLE_ITEM : "")
+		if (nextItem) {
 			if (!draft.item) itemAutoSetFromLot.value = true
-			draft.item = lotMeta.item
+			draft.item = nextItem
+			itemResetVersion.value += 1
 			delete errors.item
 		}
 		syncUomFromRate()
 		if (canEnterQty.value) focusQtyInput()
 	} else if (itemAutoSetFromLot.value) {
 		draft.item = ""
+		itemResetVersion.value += 1
 		itemAutoSetFromLot.value = false
 	}
 }

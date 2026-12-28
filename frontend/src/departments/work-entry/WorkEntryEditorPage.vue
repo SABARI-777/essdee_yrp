@@ -292,7 +292,7 @@
 											<span class="we-item-cell" :title="row.item || ''">{{ row.item || "—" }}</span>
 										</td>
 										<td class="we-r we-num">
-											<strong>{{ formatQty(row.qty) }}</strong>
+											<strong>{{ formatQty(rowDisplayQty(row)) }}</strong>
 										</td>
 										<td>{{ row.uom || "Pcs" }}</td>
 										<td class="we-r we-num" @click.stop>
@@ -441,7 +441,7 @@
 								<div class="we-rcard__stats">
 									<div>
 										<span>Qty · {{ row.uom || "Pcs" }}</span>
-										<strong class="we-num">{{ formatQty(row.qty) }}</strong>
+										<strong class="we-num">{{ formatQty(rowDisplayQty(row)) }}</strong>
 									</div>
 									<div class="we-rcard__rate" @click.stop>
 										<span>Rate</span>
@@ -592,6 +592,7 @@ import {
 	approvedRateValue,
 	commitAdvanceInput,
 	computeWorkDetailsTotals,
+	cuttingDisplayQty,
 	findAdjacentEntry,
 	formatCurrency,
 	formatDdmmyyyy,
@@ -918,6 +919,13 @@ function rowUomFactor(row) {
 		return Number(row.uom_factor)
 	}
 	return getUomFactor(row?.uom, lotMeta)
+}
+
+function rowDisplayQty(row) {
+	if (isCuttingDoc.value || row?.operation === "Cutting") {
+		return cuttingDisplayQty(row?.qty, row?.uom)
+	}
+	return toNumber(row?.qty)
 }
 
 function rowDisplayValue(row) {

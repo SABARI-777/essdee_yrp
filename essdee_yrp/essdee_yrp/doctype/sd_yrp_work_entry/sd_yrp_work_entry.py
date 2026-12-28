@@ -339,16 +339,16 @@ def get_cutting_uom_factor(uom: str) -> float:
 
 
 def _sort_rate_candidates(rows: list[dict], preferred_uom: str = "") -> list[dict]:
-	pref = str(preferred_uom or "").strip()
+	pref = str(preferred_uom or "").strip() or "Pcs"
 	rows.sort(
 		key=lambda r: (
 			RATE_STATUS_PRIORITY.get(r.get("status"), 9),
+			0 if (r.get("uom") or "Pcs") == pref else 1,
 			-(
 				frappe.utils.get_datetime(r.get("decided_on") or r.get("requested_on") or r.get("modified")).timestamp()
 				if (r.get("decided_on") or r.get("requested_on") or r.get("modified"))
 				else 0.0
 			),
-			0 if (pref and r.get("uom") == pref) else 1,
 		)
 	)
 	return rows
