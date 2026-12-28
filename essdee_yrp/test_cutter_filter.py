@@ -142,3 +142,30 @@ class TestCutterFilter(UnitTestCase):
 		self.assertEqual(records[1]["branch"], "Kunnathur")
 		chengapalli = filter_cutters_for_unit(records, cutting_location="Chengapalli Cutting")
 		self.assertEqual([r["name"] for r in chengapalli], ["Cutter A"])
+
+	def test_search_and_query_return_only_cutter_name_without_extra_details(self):
+		from essdee_yrp.cutter_filter import cutter_query, search_cutters_for_link
+
+		records = [
+			{
+				"name": "Cutter A",
+				"employee": "EMP-001",
+				"employee_name": "Alice",
+				"branch": "Chengapalli",
+				"department": "Cutting - EKMPL",
+				"designation": "Cutter",
+				"description": "Alice · Chengapalli · Cutting - EKMPL · Cutter",
+			}
+		]
+		with (
+			patch("essdee_yrp.cutter_filter.frappe.has_permission"),
+			patch("essdee_yrp.cutter_filter.get_cutters_for_unit", return_value=records),
+		):
+			self.assertEqual(
+				search_cutters_for_link("", {"cutting_location": "Chengapalli Cutting"}),
+				[{"name": "Cutter A", "label": "Cutter A"}],
+			)
+			self.assertEqual(
+				cutter_query("SD YRP Cutter", "", "name", 0, 20, {"cutting_location": "Chengapalli Cutting"}),
+				[("Cutter A",)],
+			)

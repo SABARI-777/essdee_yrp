@@ -305,7 +305,6 @@ def search_cutters_for_link(txt="", filters=None, page_length=20) -> list[dict]:
 		{
 			"name": rec["name"],
 			"label": rec["name"],
-			**({"description": rec["description"]} if rec.get("description") else {}),
 		}
 		for rec in matches[:limit]
 	]
@@ -319,7 +318,4 @@ def cutter_query(doctype, txt, searchfield, start, page_len, filters):
 	records = get_cutters_for_unit(**ctx, with_details=True)
 	matches = [rec for rec in records if _matches_search_text(rec, txt)]
 	sliced = matches[int(start or 0) : int(start or 0) + int(page_len or 20)]
-	return [
-		(rec["name"], rec["description"]) if rec.get("description") else (rec["name"],)
-		for rec in sliced
-	]
+	return [(rec["name"],) for rec in sliced]

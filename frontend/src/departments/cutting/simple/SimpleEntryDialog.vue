@@ -113,9 +113,8 @@ const openWorkOrders = computed(() => (props.lot.work_orders || []).filter((row)
 const availableCutters = computed(() => {
 	const raw = props.lot.cutters_by_work_order?.[workOrder.value] ?? props.lot.cutters ?? []
 	return raw.map((entry) => {
-		if (typeof entry === "string") return { name: entry, label: entry }
-		const detail = [entry.branch, entry.department, entry.designation].filter(Boolean).join(" · ")
-		return { name: entry.name, label: detail ? `${entry.name} (${detail})` : entry.name }
+		const name = typeof entry === "string" ? entry : entry.name
+		return { name, label: name }
 	})
 })
 const balance = computed(() => balanceToCut(props.lot.order).find((row) => row.colour === colour.value)?.values || {})

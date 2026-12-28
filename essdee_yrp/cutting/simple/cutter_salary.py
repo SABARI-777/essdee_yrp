@@ -507,7 +507,7 @@ def get_cutter_salary_filter_options():
 	cutters = [
 		{
 			"value": rec["name"],
-			"label": f"{rec['name']} ({rec['employee_name']})" if rec.get("employee_name") else rec["name"],
+			"label": rec["name"],
 			"employee": rec.get("employee") or "",
 			"branch": rec.get("branch") or "",
 		}
