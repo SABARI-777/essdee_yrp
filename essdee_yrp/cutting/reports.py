@@ -69,6 +69,7 @@ def _cached_document(document_cache, doctype, name):
 @frappe.whitelist()
 def get_report_permissions():
 	"""Return effective Frappe permissions used to expose Cutting workspaces."""
+	from essdee_yrp.hr.work_entry_report import can_read_cutting_work_entry_report
 
 	can_read_cutting = bool(frappe.has_permission("SD YRP Cutting LaySheet", ptype="read"))
 	can_read_stock = bool(
@@ -79,6 +80,7 @@ def get_report_permissions():
 		frappe.has_permission("SD YRP Lot", ptype="read")
 		and frappe.has_permission("YRP Work Order", ptype="read")
 	)
+	can_read_work_entry = can_read_cutting_work_entry_report()
 	reports = {
 		"cutting-plans": bool(frappe.has_permission("SD YRP Cutting Plan", ptype="read")),
 		"daily-production": can_read_cutting,
@@ -88,11 +90,12 @@ def get_report_permissions():
 		"stock-balance": can_read_stock,
 		"process-pending": can_read_process_pending,
 		"cutter-salary": can_read_cutting,
+		"work-entry-report": can_read_work_entry,
 	}
 
 	from essdee_yrp.desk_web_reports import department_report_capabilities
 
-	can_view_reports = can_read_cutting or can_read_stock or can_read_process_pending
+	can_view_reports = can_read_cutting or can_read_stock or can_read_process_pending or can_read_work_entry
 	reports.update({key.replace("_", "-"): value["can_read"] for key, value in department_report_capabilities("cutting", can_view_reports).items()})
 	from essdee_yrp.cutting.plan_editor import get_cutting_locations
 

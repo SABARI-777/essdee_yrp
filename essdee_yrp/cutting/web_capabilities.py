@@ -14,6 +14,7 @@ from essdee_yrp.hr.work_entry import (
 	get_cutting_rate_list_capability,
 	get_cutting_work_entry_capability,
 )
+from essdee_yrp.hr.work_entry_report import can_read_cutting_work_entry_report
 
 WORKSPACE_DOCTYPES = {
 	"cutting-plans": "SD YRP Cutting Plan",
@@ -46,7 +47,7 @@ def _can_read_process_pending() -> bool:
 
 def _can_read_reports() -> bool:
 	can_read_cutting = bool(frappe.has_permission("SD YRP Cutting LaySheet", ptype="read"))
-	return can_read_cutting or _can_read_stock_balance()
+	return can_read_cutting or _can_read_stock_balance() or can_read_cutting_work_entry_report()
 
 
 @frappe.whitelist()

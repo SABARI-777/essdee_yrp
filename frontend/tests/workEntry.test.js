@@ -795,14 +795,17 @@ test("cutting row and rate calculations handle Pcs and Dozen across lookupCuttin
 	const thermalRow = selvam.items.find((r) => r.item === "Thermal")
 	assert.equal(briefRow.uom, "Pcs")
 	assert.equal(briefRow.uom_factor, 1)
+	assert.equal(briefRow.displayQty, 150)
 	assert.equal(briefRow.amount, 240) // 150 * 1.6
 	assert.equal(vestRow.uom, "Dozen")
 	assert.equal(vestRow.uom_factor, 1 / 12)
+	assert.equal(vestRow.displayQty, 15) // 180 / 12 = 15 Dozen
 	assert.equal(vestRow.amount, 225) // (15 / 12) * 180
 	assert.equal(thermalRow.uom, "Dozen")
+	assert.equal(thermalRow.displayQty, 2.08) // round2(25 / 12)
 	assert.equal(thermalRow.amount, 29.17) // round2((14 / 12) * 25)
 	assert.equal(selvam.qtySum, 355)
-	assert.equal(selvam.qtyByUom, "150 Pcs · 205 Dozen")
+	assert.equal(selvam.qtyByUom, "150 Pcs · 17.08 Dozen")
 	assert.equal(selvam.amountSum, 494.17)
 
 	const kumar = groupedLive.groups.find((g) => g.cutter === "KUMAR")
@@ -836,7 +839,7 @@ test("cutting row and rate calculations handle Pcs and Dozen across lookupCuttin
 		},
 	])
 	assert.equal(groupedFromServer.groups[0].amountSum, 180) // (40 * 2.25 = 90) + ((18 / 12) * 60 = 90)
-	assert.equal(groupedFromServer.grandQtyByUom, "40 Pcs · 60 Dozen")
+	assert.equal(groupedFromServer.grandQtyByUom, "40 Pcs · 5 Dozen")
 
 	// buildPrintRows handles Cutting entries with Pcs and Dozen rows (with or without precomputed amount)
 	const cuttingPrint = buildPrintRows([
@@ -882,4 +885,90 @@ test("CuttingEntryEditorPage defaults location to Manual Cutting, locks employee
 	assert.ok(editorVue.includes('"YRP Daily Production"'))
 	assert.ok(editorVue.includes("No piece-rate cutting production on {{ formatDdmmyyyy(appliedDate) }}"))
 	assert.ok(editorVue.includes('"No piece-rate cutting production on this date."'))
+})
+
+test("WorkEntryRowDialog supports Folding Lots and auto-populates Sample Item when a Folding Lot is picked", () => {
+	const dialogVue = readFileSync(
+		new URL("../src/departments/work-entry/WorkEntryRowDialog.vue", import.meta.url),
+		"utf8",
+	)
+	assert.ok(dialogVue.includes('const FOLDING_LOT_SAMPLE_ITEM = "Sample Item"'))
+	assert.ok(dialogVue.includes("const isFolding = Boolean(l.is_folding_lot)"))
+	assert.ok(dialogVue.includes("const resolvedItem = l.item || (isFolding ? FOLDING_LOT_SAMPLE_ITEM : \"\")"))
+	assert.ok(dialogVue.includes('if (l.is_folding_lot) subParts.push("Folding Lot")'))
+	assert.ok(dialogVue.includes('<span v-else-if="selectedLotMeta?.is_folding_lot" class="we-field-note">Folding Lot</span>'))
+	assert.ok(dialogVue.includes('const nextItem = lotMeta?.item || (lotMeta?.is_folding_lot ? FOLDING_LOT_SAMPLE_ITEM : "")'))
+	assert.ok(dialogVue.includes("itemResetVersion.value += 1"))
+})
+
+test("CuttingEntryEditorPage renders UOM selector (Pcs/Dozen), defaults dual-rate items to Pcs, and strictly switches rate by chosen UOM", () => {
+	const editorVue = readFileSync(
+		new URL("../src/departments/work-entry/CuttingEntryEditorPage.vue", import.meta.url),
+		"utf8",
+	)
+	assert.ok(editorVue.includes('class="we-uom-select"'))
+	assert.ok(editorVue.includes(":options=\"cuttingUomList\""))
+	assert.ok(editorVue.includes("@update:model-value=\"(val) => onRowUomChange(item._idx, val)\""))
+	assert.ok(editorVue.includes("uomExplicit: true"))
+
+	const rateMap = {
+		"DualItem||Cutting||Pcs": {
+			name: "R-DUAL-PCS",
+			status: "Approved",
+			uom: "Pcs",
+			rate: 3,
+			decided_on: "2026-12-01 10:00:00",
+		},
+		"DualItem||Cutting||Dozen": {
+			name: "R-DUAL-DOZ",
+			status: "Approved",
+			uom: "Dozen",
+			rate: 24,
+			decided_on: "2026-12-10 15:00:00",
+		},
+		"PcsOnly||Cutting||Pcs": {
+			name: "R-PCS-ONLY",
+			status: "Approved",
+			uom: "Pcs",
+			rate: 4,
+		},
+	}
+
+	// Default without preferredUom picks Pcs even when Dozen has a newer decided_on timestamp
+	assert.equal(lookupCuttingRate(rateMap, "DualItem")?.uom, "Pcs")
+	assert.equal(lookupCuttingRate(rateMap, "DualItem")?.rate, 3)
+
+	// Explicit UOM selection in Cutting rows switches rate & amount between Pcs and Dozen
+	const asPcs = groupCuttingRows(
+		[{ cutter: "SELVAM", employee: "EMP-1", lot: "L1", item: "DualItem", uom: "Pcs", uomExplicit: true, qty: 120 }],
+		rateMap,
+	)
+	assert.equal(asPcs.rows[0].uom, "Pcs")
+	assert.equal(asPcs.rows[0].displayQty, 120)
+	assert.equal(asPcs.rows[0].rate, 3)
+	assert.equal(asPcs.rows[0].amount, 360)
+	assert.equal(asPcs.grandQtyByUom, "120 Pcs")
+	assert.equal(asPcs.missingRates.length, 0)
+
+	const asDozen = groupCuttingRows(
+		[{ cutter: "SELVAM", employee: "EMP-1", lot: "L1", item: "DualItem", uom: "Dozen", uomExplicit: true, qty: 120 }],
+		rateMap,
+	)
+	assert.equal(asDozen.rows[0].uom, "Dozen")
+	assert.equal(asDozen.rows[0].displayQty, 10)
+	assert.equal(asDozen.rows[0].rate, 24)
+	assert.equal(asDozen.rows[0].amount, 240)
+	assert.equal(asDozen.grandQtyByUom, "10 Dozen")
+	assert.equal(asDozen.missingRates.length, 0)
+
+	// Switching a Pcs-only item explicitly to Dozen keeps uom='Dozen' and flags missing Dozen rate instead of reverting to Pcs
+	const missingDoz = groupCuttingRows(
+		[{ cutter: "SELVAM", employee: "EMP-1", lot: "L2", item: "PcsOnly", uom: "Dozen", uomExplicit: true, qty: 120 }],
+		rateMap,
+	)
+	assert.equal(missingDoz.rows[0].uom, "Dozen")
+	assert.equal(missingDoz.rows[0].rate, null)
+	assert.equal(missingDoz.rows[0].amount, null)
+	assert.equal(missingDoz.missingRates.length, 1)
+	assert.ok(missingDoz.missingRates[0].includes("PcsOnly · Cutting (Dozen)"))
 })

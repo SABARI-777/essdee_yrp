@@ -31,6 +31,7 @@ import SimpleCutterSalaryReport from "./cutting/simple/SimpleCutterSalaryReport.
 import SimpleProcessPendingReport from "./cutting/simple/SimpleProcessPendingReport.vue"
 import SimpleStockBalanceReport from "./cutting/simple/SimpleStockBalanceReport.vue"
 import CuttingDetailReport from "./cutting/reports/CuttingDetailReport.vue"
+import CuttingWorkEntryReport from "./cutting/reports/CuttingWorkEntryReport.vue"
 import DailyCutSheetReport from "./cutting/reports/DailyCutSheetReport.vue"
 import DailyProductionReport from "./cutting/reports/DailyProductionReport.vue"
 import MultiCCRReport from "./cutting/reports/MultiCCRReport.vue"
@@ -47,6 +48,7 @@ const COMPONENTS = {
 	"stock-balance": SimpleStockBalanceReport,
 	"process-pending": SimpleProcessPendingReport,
 	"cutter-salary": SimpleCutterSalaryReport,
+	"work-entry-report": CuttingWorkEntryReport,
 }
 const visibleTabs = computed(() => cuttingReportTabs(reportPermissions.value).map((tab) => ({ ...tab, component: COMPONENTS[tab.value] || DeskBackedReport })))
 
