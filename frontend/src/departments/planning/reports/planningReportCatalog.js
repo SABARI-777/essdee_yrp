@@ -57,6 +57,7 @@ const PRODUCTION_COMPONENTS = {
 	multi_ccr: MultiCCRReport,
 	ppo_report: lazy(() => import("../../sales/PpoReport.vue")),
 	supplier_pending: lazy(() => import("./SupplierPendingReport.vue")),
+	target_tracking: lazy(() => import("./TargetTrackingReport.vue")),
 }
 
 export const PLANNING_REPORT_GROUPS = { cutting: "Cutting", sewing: "Sewing", finishing: "Finishing", production: "Production / WIP" }
@@ -82,7 +83,10 @@ function finishingReports(capabilities = {}) {
 }
 
 function productionReports(reports = {}) {
-	const props = { ppo_report: { canExport: Boolean(reports.ppo_report?.can_export) } }
+	const props = {
+		ppo_report: { canExport: Boolean(reports.ppo_report?.can_export) },
+		target_tracking: { canWrite: Boolean(reports.target_tracking?.can_write) },
+	}
 	return visibleProductionReports(reports).map(report => ({ ...report, group: PLANNING_REPORT_GROUPS.production, component: PRODUCTION_COMPONENTS[report.key], props: props[report.key] }))
 }
 

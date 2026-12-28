@@ -1,0 +1,691 @@
+from __future__ import annotations
+
+from datetime import date, timedelta
+from unittest import TestCase
+from unittest.mock import patch
+
+import frappe
+from yrp.web_reports.background import needs_background
+
+from essdee_yrp.planning.reports import target_tracking as report
+from essdee_yrp.web_reports import get_reports
+
+
+class TestTargetTrackingLogic(TestCase):
+	def test_resolve_date_range_default_90_days_newest_first_and_30_day_custom_limit(self):
+		default_dates = report.default_snapshot_dates(date(2026, 12, 26))
+		self.assertEqual(len(default_dates), 90)
+		self.assertEqual(default_dates[0], date(2026, 12, 26))
+		self.assertEqual(default_dates[-1], date(2026, 9, 28))
+
+		self.assertEqual(
+			report.resolve_date_range({"mode": "date", "date": "2026-01-22"}),
+			[date(2026, 1, 22)],
+		)
+		thirty_days = report.resolve_date_range(
+			{"mode": "range", "from_date": "2026-01-01", "to_date": "2026-01-30"}
+		)
+		self.assertEqual(len(thirty_days), 30)
+		self.assertEqual(thirty_days[0], date(2026, 1, 30))
+		self.assertEqual(thirty_days[-1], date(2026, 1, 1))
+
+		with self.assertRaises(frappe.ValidationError):
+			report.resolve_date_range(
+				{"mode": "range", "from_date": "2026-01-01", "to_date": "2026-01-31"}
+			)
+		with self.assertRaises(frappe.ValidationError):
+			report.resolve_date_range(
+				{"mode": "range", "from_date": "2026-01-10", "to_date": "2026-01-05"}
+			)
+
+	def test_contiguous_date_spans_splits_gaps(self):
+		spans = report._contiguous_date_spans(
+			[date(2026, 12, 26), date(2026, 10, 1), date(2026, 10, 2), date(2026, 12, 25)]
+		)
+		self.assertEqual(
+			spans,
+			[(date(2026, 10, 1), date(2026, 10, 2)), (date(2026, 12, 25), date(2026, 12, 26))],
+		)
+
+	def test_normalize_sewing_department_handles_lines_1_to_5_and_ignores_6(self):
+		self.assertEqual(report.normalize_sewing_department("Sewing Line 1"), "Sewing Line 1")
+		self.assertEqual(report.normalize_sewing_department("Sewing-Line 2"), "Sewing Line 2")
+		self.assertEqual(report.normalize_sewing_department("line 3"), "Sewing Line 3")
+		self.assertEqual(report.normalize_sewing_department("SEW L4"), "Sewing Line 4")
+		self.assertEqual(report.normalize_sewing_department("Sewing Line 5"), "Sewing Line 5")
+		self.assertIsNone(report.normalize_sewing_department("Sewing Line 6"))
+		self.assertIsNone(report.normalize_sewing_department("Line 6"))
+		self.assertIsNone(report.normalize_sewing_department("Plant-1"))
+
+	def test_classify_cutting_department(self):
+		self.assertEqual(report._classify_cutting_department("Machine Cutting", 0), "Auto Cutting")
+		self.assertEqual(report._classify_cutting_department("Manual Cutting", 0), "Manual Cutting")
+		self.assertEqual(report._classify_cutting_department("Manual Cutting", 1), "Hand Cutting")
+		self.assertEqual(report._classify_cutting_department("", 1), "Hand Cutting")
+		self.assertIsNone(report._classify_cutting_department("", 0))
+
+	def test_build_report_rows_single_row_per_department_sums_styles_and_includes_details(self):
+		dates = [date(2026, 1, 23)]
+		actuals = {
+			("2026-01-23", "Auto Cutting", "Tommy"): 14700,
+			("2026-01-23", "Finishing", "Lucy"): 7084,
+			("2026-01-23", "Finishing", "Aishwarya"): 9829,
+			("2026-01-23", "Sewing Line 1", "Roy"): 1125,
+			("2026-01-23", "Sewing Line 1", "Nova"): 375,
+		}
+		checking = {
+			("2026-01-23", "Sewing Line 1", "Roy"): 852,
+			("2026-01-23", "Sewing Line 1", "Nova"): 348,
+		}
+		defaults = {
+			("2026-01-23", "Auto Cutting"): {
+				"planned_target": 15000,
+				"has_planned_target": True,
+				"reason": "",
+			},
+			("2026-01-23", "Finishing"): {
+				"planned_target": 15000,
+				"has_planned_target": True,
+				"reason": "Combined shift",
+			},
+			("2026-01-23", "Sewing Line 1"): {
+				"planned_target": 1600,
+				"has_planned_target": True,
+				"reason": "",
+			},
+		}
+		specific = {
+			("2026-01-23", "Finishing", "Aishwarya"): {
+				"planned_target": 5000,
+				"has_planned_target": True,
+				"reason": "Ignored because default reason exists",
+			},
+			("2026-01-23", "Sewing Line 4", "Darling Bloomer"): {
+				"planned_target": 700,
+				"has_planned_target": True,
+				"reason": "Line down",
+			},
+			("2026-01-23", "Sewing Line 4", "Nova"): {
+				"planned_target": 500,
+				"has_planned_target": True,
+				"reason": "",
+			},
+		}
+		details = {}
+		report._merge_style_detail(
+			details,
+			("2026-01-23", "Finishing", "Aishwarya"),
+			primary_attribute="Size",
+			primary_values=["36", "38", "40"],
+			attribute_names=["Colour"],
+			row_attributes={"Colour": "White"},
+			values={"36": 4000, "38": 5829},
+			total_qty=9829,
+		)
+		report._merge_style_detail(
+			details,
+			("2026-01-23", "Finishing", "Lucy"),
+			primary_attribute="Size",
+			primary_values=["36", "38"],
+			attribute_names=["Colour"],
+			row_attributes={"Colour": "Blue"},
+			values={"36": 3084, "38": 4000},
+			total_qty=7084,
+		)
+
+		rows = report.build_report_rows(dates, actuals, checking, defaults, specific, style_details=details)
+		self.assertEqual(len(rows), 10)
+		by_dept = {r["department"]: r for r in rows}
+
+		auto = by_dept["Auto Cutting"]
+		self.assertEqual(auto["style"], "Tommy")
+		self.assertEqual(auto["styles"], ["Tommy"])
+		self.assertEqual(auto["planned_target"], 15000)
+		self.assertEqual(auto["achieved_target"], 14700)
+		self.assertIsNone(auto["checking_op"])
+		self.assertEqual(auto["diff"], -300)
+		self.assertEqual(auto["achieved_pct"], 98.0)
+
+		finishing = by_dept["Finishing"]
+		self.assertEqual(finishing["style"], "Aishwarya, Lucy")
+		self.assertEqual(finishing["styles"], ["Aishwarya", "Lucy"])
+		self.assertEqual(finishing["planned_target"], 15000)
+		self.assertEqual(finishing["achieved_target"], 16913)
+		self.assertEqual(finishing["diff"], 1913)
+		self.assertEqual(finishing["achieved_pct"], 112.8)
+		self.assertEqual(finishing["reason"], "Combined shift")
+		self.assertEqual(len(finishing["style_details"]), 2)
+		self.assertEqual(finishing["style_details"][0]["style"], "Aishwarya")
+		self.assertEqual(finishing["style_details"][0]["primary_values"], ["36", "38"])
+		self.assertEqual(finishing["style_details"][0]["attributes"], ["Colour"])
+		self.assertEqual(
+			finishing["style_details"][0]["rows"],
+			[{"attributes": {"Colour": "White"}, "values": {"36": 4000.0, "38": 5829.0}, "total_qty": 9829.0}],
+		)
+
+		sew1 = by_dept["Sewing Line 1"]
+		self.assertEqual(sew1["style"], "Nova, Roy")
+		self.assertEqual(sew1["achieved_target"], 1500)
+		self.assertEqual(sew1["checking_op"], 1200)
+		self.assertEqual(sew1["diff"], -100)
+		self.assertEqual(sew1["achieved_pct"], 93.8)
+		self.assertEqual({d["style"]: d["checking_op"] for d in sew1["style_details"]}, {"Nova": 348.0, "Roy": 852.0})
+
+		sew4 = by_dept["Sewing Line 4"]
+		self.assertEqual(sew4["style"], "")
+		self.assertEqual(sew4["styles"], [])
+		self.assertEqual(sew4["planned_target"], 1200)
+		self.assertEqual(sew4["achieved_target"], 0)
+		self.assertEqual(sew4["diff"], -1200)
+		self.assertEqual(sew4["achieved_pct"], 0.0)
+		self.assertEqual(sew4["reason"], "Line down")
+		self.assertEqual(sew4["style_details"], [])
+
+		packing = by_dept["Packing"]
+		self.assertEqual(packing["style"], "")
+		self.assertEqual(packing["planned_target"], 0)
+		self.assertEqual(packing["achieved_target"], 0)
+		self.assertIsNone(packing["achieved_pct"])
+
+	def test_run_emits_progress_and_combines_all_sources(self):
+		updates = []
+		with (
+			patch.object(report, "require_access"),
+			patch.object(report, "collect_cutting_actuals", return_value={("2026-01-22", "Auto Cutting", "Luca"): 17636}),
+			patch.object(report, "collect_finishing_actuals", return_value={("2026-01-22", "Finishing", "Lucy"): 17636}),
+			patch.object(report, "collect_packing_actuals", return_value={("2026-01-22", "Packing", "Aishwarya"): 9261}),
+			patch.object(
+				report,
+				"collect_sewing_actuals",
+				return_value=(
+					{("2026-01-22", "Sewing Line 1", "Roy"): 1090},
+					{("2026-01-22", "Sewing Line 1", "Roy"): 850},
+				),
+			),
+			patch.object(report, "_load_saved_records", return_value=({}, {})),
+		):
+			payload = report.run(
+				{"mode": "date", "date": "2026-01-22"},
+				progress=lambda current, total: updates.append((current, total)),
+			)
+		self.assertEqual(updates, [(0, 5), (1, 5), (2, 5), (3, 5), (4, 5), (5, 5)])
+		self.assertEqual(len(payload["columns"]), 9)
+		self.assertEqual(len(payload["result"]), 10)
+		by_dept = {row["department"]: row for row in payload["result"]}
+		self.assertEqual(by_dept["Auto Cutting"]["achieved_target"], 17636)
+		self.assertEqual(by_dept["Finishing"]["achieved_target"], 17636)
+		self.assertEqual(by_dept["Packing"]["achieved_target"], 9261)
+		self.assertEqual(by_dept["Sewing Line 1"]["achieved_target"], 1090)
+		self.assertEqual(by_dept["Sewing Line 1"]["checking_op"], 850)
+
+	def test_web_reports_registration_sync_for_default_single_and_background_for_range(self):
+		entries = {entry.key: entry for entry in get_reports()}
+		self.assertIn("planning-target-tracking", entries)
+		self.assertIn("planning-target-tracking-range", entries)
+		single = entries["planning-target-tracking"]
+		date_range = entries["planning-target-tracking-range"]
+		self.assertFalse(needs_background(single, {"mode": "default"}))
+		self.assertFalse(needs_background(single, {"mode": "date", "date": "2026-01-22"}))
+		self.assertTrue(
+			needs_background(date_range, {"mode": "range", "from_date": "2026-01-01", "to_date": "2026-01-02"})
+		)
+		deps = set(report.dependency_doctypes())
+		self.assertIn("Item", deps)
+		self.assertIn("SD YRP Target Tracking", deps)
+
+	def test_collect_sewing_actuals_captures_extra_attributes_and_empty_set_combination(self):
+		entries = [
+			{"name": "E1", "entry_date": date(2026, 1, 22), "sewing_plan": "SP-1", "work_station": "Sewing Line 1", "input_type": "Line Output"},
+			{"name": "E2", "entry_date": date(2026, 1, 22), "sewing_plan": "SP-1", "work_station": "Sewing Line 1", "input_type": "Checking Output"},
+			{"name": "E3", "entry_date": date(2026, 1, 22), "sewing_plan": "SP-1", "work_station": "Sewing Line 6", "input_type": "Line Output"},
+		]
+		details = {}
+		with (
+			patch.object(report.frappe, "has_permission", return_value=True),
+			patch.object(report, "_sewing_output_types", return_value=("Line Output", "Checking Output")),
+			patch.object(
+				report.frappe,
+				"get_list",
+				side_effect=[entries, [{"name": "SP-1", "item": "Roy", "lot": "LOT-1"}]],
+			),
+			patch.object(
+				report.frappe.db,
+				"sql",
+				return_value=[
+					{"parent": "E1", "item_variant": "Roy-Piece-38-White-Slim", "set_combination": "", "qty": 490},
+					{"parent": "E1", "item_variant": "Roy-Piece-40-White-Slim", "set_combination": '{"major_colour":"White"}', "qty": 600},
+					{"parent": "E2", "item_variant": "Roy-Piece-38-White-Slim", "set_combination": "", "qty": 852},
+				],
+			),
+			patch.object(
+				report.finishing_report_sources,
+				"get_variant_attributes",
+				return_value={
+					"Roy-Piece-38-White-Slim": {"Stage": "Piece", "Size": "38", "Colour": "White", "Fit": "Slim"},
+					"Roy-Piece-40-White-Slim": {"Stage": "Piece", "Size": "40", "Colour": "White", "Fit": "Slim"},
+				},
+			),
+			patch.object(
+				report.finishing_report_sources,
+				"get_lot_ipds",
+				return_value={
+					"LOT-1": (
+						"IPD-1",
+						{"primary_item_attribute": "Size", "packing_attribute": "Colour", "is_set_item": 0, "set_item_attribute": None},
+					)
+				},
+			),
+			patch.object(report, "get_ipd_primary_values", return_value=["36", "38", "40", "42"]),
+		):
+			line_op, checking_op = report.collect_sewing_actuals(date(2026, 1, 22), date(2026, 1, 22), details=details)
+		self.assertEqual(dict(line_op), {("2026-01-22", "Sewing Line 1", "Roy"): 1090.0})
+		self.assertEqual(dict(checking_op), {("2026-01-22", "Sewing Line 1", "Roy"): 852.0})
+		finalized = report._finalize_style_detail("Roy", details.get(("2026-01-22", "Sewing Line 1", "Roy")), 1090.0, checking_op=852.0)
+		self.assertEqual(finalized["primary_values"], ["38", "40"])
+		self.assertEqual(finalized["attributes"], ["Colour", "Fit"])
+		self.assertEqual(
+			finalized["rows"],
+			[{"attributes": {"Colour": "White", "Fit": "Slim"}, "values": {"38": 490.0, "40": 600.0}, "total_qty": 1090.0}],
+		)
+
+	def test_collect_finishing_and_packing_capture_style_attribute_details(self):
+		finishing_details = {}
+		with (
+			patch.object(report.frappe, "has_permission", return_value=True),
+			patch.object(report.frappe.db, "get_single_value", return_value="Ironing"),
+			patch.object(
+				report.finishing_report_sources,
+				"get_ironing_dpr",
+				return_value=[
+					{
+						"date": "2026-01-22",
+						"item": "Sai gym vest",
+						"primary_attribute": "Chest",
+						"primary_attributes": ["36", "38"],
+						"attributes": ["Colour"],
+						"rows": [{"colour": "White", "part": None, "36": 200, "38": 300, "total_qty": 500}],
+					}
+				],
+			),
+		):
+			fin_actuals = report.collect_finishing_actuals(date(2026, 1, 22), date(2026, 1, 22), details=finishing_details)
+		self.assertEqual(dict(fin_actuals), {("2026-01-22", "Finishing", "Sai gym vest"): 500.0})
+		fin_final = report._finalize_style_detail("Sai gym vest", finishing_details[("2026-01-22", "Finishing", "Sai gym vest")], 500.0)
+		self.assertEqual(fin_final["primary_attribute"], "Chest")
+		self.assertEqual(fin_final["rows"], [{"attributes": {"Colour": "White"}, "values": {"36": 200.0, "38": 300.0}, "total_qty": 500.0}])
+
+		packing_details = {}
+		with (
+			patch.object(report.frappe, "has_permission", return_value=True),
+			patch.object(
+				report.finishing_reports,
+				"get_finishing_packed_details",
+				return_value={
+					"data": [
+						{
+							"date": "2026-01-22",
+							"item": "Sai gym vest",
+							"primary_attribute": "Size",
+							"sizes": ["36", "38"],
+							"size_qty": {"36": 120, "38": 180},
+							"attribute_rows": [
+								{"attributes": {"Colour": "White"}, "values": {"36": 120, "38": 180}, "total_qty": 300}
+							],
+							"total_pieces": 300,
+						}
+					]
+				},
+			),
+		):
+			pack_actuals = report.collect_packing_actuals(date(2026, 1, 22), date(2026, 1, 22), details=packing_details)
+		self.assertEqual(dict(pack_actuals), {("2026-01-22", "Packing", "Sai gym vest"): 300.0})
+		pack_final = report._finalize_style_detail("Sai gym vest", packing_details[("2026-01-22", "Packing", "Sai gym vest")], 300.0)
+		self.assertEqual(pack_final["attributes"], ["Colour"])
+		self.assertEqual(pack_final["primary_values"], ["36", "38"])
+		self.assertEqual(pack_final["rows"], [{"attributes": {"Colour": "White"}, "values": {"36": 120.0, "38": 180.0}, "total_qty": 300.0}])
+
+	def test_default_90_day_does_not_persist_for_restricted_users_and_uses_contiguous_spans(self):
+		anchor = date(2026, 12, 26)
+		dates = report.default_snapshot_dates(anchor)
+		# Mark all dates except Today and day 88 (index 87) as already synced.
+		day_88 = dates[87]
+		defaults = {}
+		for d in dates:
+			if d in (anchor, day_88):
+				continue
+			for dept in report.DEPARTMENTS:
+				defaults[(str(d), dept)] = {
+					"name": f"TT-{d}-{dept}",
+					"target_date": str(d),
+					"department": dept,
+					"style": "",
+					"styles_list": "Cached Style" if dept == "Auto Cutting" else "",
+					"planned_target": 100.0,
+					"has_planned_target": True,
+					"reason": "",
+					"achieved_target": 90.0 if dept == "Auto Cutting" else 0.0,
+					"checking_op": None,
+					"has_checking_op": False,
+					"diff": -10.0,
+					"achieved_pct": 90.0,
+					"has_achieved_pct": True,
+					"style_details_json": "[]",
+					"snapshot_synced_on": "2026-12-25 00:00:00",
+				}
+
+		seen_spans = []
+
+		def fake_collect_spans(spans, include_details=True):
+			seen_spans.extend(spans)
+			return {(str(anchor), "Auto Cutting", "Today Style"): 50.0}, {}, {}
+
+		with (
+			patch.object(report, "default_snapshot_dates", return_value=dates),
+			patch.object(report, "_load_saved_records", return_value=(defaults, {})),
+			patch.object(report, "_collect_actuals_for_spans", side_effect=fake_collect_spans),
+			patch.object(report, "can_write", return_value=True),
+			patch.object(report, "_has_full_production_read_access", return_value=False),
+			patch.object(report, "_persist_snapshot_rows") as persist_mock,
+		):
+			rows = report._run_default_90_day_from_doctype()
+
+		# Queried ONLY the 2 missing 1-day spans instead of all 88 days!
+		self.assertEqual(seen_spans, [(day_88, day_88), (anchor, anchor)])
+		# Restricted user MUST NOT overwrite shared snapshots!
+		persist_mock.assert_not_called()
+		self.assertEqual(len(rows), 900)
+		self.assertEqual(rows[0]["date"], "2026-12-26")
+		self.assertEqual(rows[0]["style"], "Today Style")
+		self.assertEqual(rows[0]["achieved_target"], 50.0)
+
+
+class TestTargetTrackingPersistence(TestCase):
+	TEST_DATE = "2026-02-14"
+	OLD_DATE = "2025-01-10"
+
+	def tearDown(self):
+		frappe.db.delete(report.DOCTYPE, {"target_date": ["in", [self.TEST_DATE, self.OLD_DATE]]})
+		frappe.db.commit()
+
+	def test_save_planned_targets_whole_department_only_and_grid_reuses_stored_past_styles(self):
+		report.save_planned_targets(
+			[
+				{"target_date": self.TEST_DATE, "department": "Auto Cutting", "planned_target": 15000},
+				{"target_date": self.TEST_DATE, "department": "Finishing", "planned_target": 12000},
+			]
+		)
+		with self.assertRaises(frappe.ValidationError):
+			report.save_planned_targets(
+				[
+					{"target_date": self.TEST_DATE, "department": "Finishing", "style": "Aishwarya", "planned_target": 5000},
+				]
+			)
+
+		saved_reason = report.save_reason(self.TEST_DATE, "Finishing", reason="Manpower shortage")
+		self.assertEqual(saved_reason["reason"], "Manpower shortage")
+
+		# Sync snapshot for TEST_DATE so get_planned_targets reads stored styles without live recomputation.
+		with patch.object(
+			report,
+			"_collect_actuals_for_spans",
+			return_value=(
+				{
+					(self.TEST_DATE, "Finishing", "Lucy"): 400,
+					(self.TEST_DATE, "Finishing", "Aishwarya"): 600,
+				},
+				{},
+				{},
+			),
+		):
+			report.sync_target_tracking_snapshots(self.TEST_DATE, self.TEST_DATE)
+
+		with patch.object(report, "_collect_actuals_for_spans") as live_mock:
+			grid = report.get_planned_targets(mode="date", date=self.TEST_DATE)
+		live_mock.assert_not_called()
+		self.assertEqual(len(grid["departments"]), 10)
+		self.assertEqual(len(grid["rows"]), 10)
+		fin_row = next(r for r in grid["rows"] if r["department"] == "Finishing")
+		self.assertEqual(fin_row["planned_target"], 12000.0)
+		self.assertEqual(fin_row["style"], "Aishwarya, Lucy")
+		self.assertEqual(fin_row["styles"], ["Aishwarya", "Lucy"])
+
+		# Passing mode="default" to get_planned_targets resolves to Today (10 rows), not 900 rows.
+		with patch.object(report, "_collect_actuals_for_spans", return_value=({}, {}, {})):
+			default_grid = report.get_planned_targets(mode="default")
+		self.assertEqual(len(default_grid["rows"]), 10)
+
+	def test_sync_snapshots_handles_invalidation_pruning_and_preserves_targets_and_reasons(self):
+		report.save_planned_targets(
+			[{"target_date": self.TEST_DATE, "department": "Finishing", "planned_target": 1000}]
+		)
+		report.save_reason(self.TEST_DATE, "Finishing", reason="Line balancing")
+
+		details = {}
+		report._merge_style_detail(
+			details,
+			(self.TEST_DATE, "Finishing", "Hamic Polo"),
+			primary_attribute="Size",
+			primary_values=["36", "38"],
+			attribute_names=["Colour"],
+			row_attributes={"Colour": "White"},
+			values={"36": 450, "38": 500},
+			total_qty=950,
+		)
+		with patch.object(
+			report,
+			"_collect_actuals_for_spans",
+			return_value=({(self.TEST_DATE, "Finishing", "Hamic Polo"): 950.0}, {}, details),
+		):
+			summary = report.sync_target_tracking_snapshots(self.TEST_DATE, self.TEST_DATE)
+
+		self.assertEqual(summary["synced"], 10)
+		defaults, _specific = report._load_saved_records(date(2026, 2, 14), date(2026, 2, 14))
+		fin = defaults[(self.TEST_DATE, "Finishing")]
+		self.assertEqual(fin["planned_target"], 1000.0)
+		self.assertEqual(fin["reason"], "Line balancing")
+		self.assertEqual(fin["styles_list"], "Hamic Polo")
+		self.assertEqual(fin["achieved_target"], 950.0)
+		self.assertEqual(fin["diff"], -50.0)
+		self.assertEqual(fin["achieved_pct"], 95.0)
+		self.assertIsNotNone(fin["snapshot_synced_on"])
+
+		# Concurrent persist with an empty `defaults` dict (planned_target=0 in row) preserves DB planned_target=1000
+		# and recomputes diff (-20) and achieved_pct (98.0%) accurately against the DB row!
+		written = report._persist_snapshot_rows(
+			[
+				report._make_row(
+					date_str=self.TEST_DATE,
+					department="Finishing",
+					styles=["Hamic Polo"],
+					planned_target=0.0,
+					achieved_target=980.0,
+					checking_op=None,
+					reason="",
+					has_custom_target=False,
+					is_sewing=False,
+					style_details=[],
+				)
+			],
+			{},
+		)
+		self.assertEqual(written, 1)
+		defaults_updated, _ = report._load_saved_records(date(2026, 2, 14), date(2026, 2, 14))
+		self.assertEqual(defaults_updated[(self.TEST_DATE, "Finishing")]["planned_target"], 1000.0)
+		self.assertEqual(defaults_updated[(self.TEST_DATE, "Finishing")]["achieved_target"], 980.0)
+		self.assertEqual(defaults_updated[(self.TEST_DATE, "Finishing")]["diff"], -20.0)
+		self.assertEqual(defaults_updated[(self.TEST_DATE, "Finishing")]["achieved_pct"], 98.0)
+
+		# Clearing planned target & reason does NOT delete a synced snapshot record.
+		report.save_planned_targets(
+			[{"target_date": self.TEST_DATE, "department": "Finishing", "planned_target": None}]
+		)
+		report.save_reason(self.TEST_DATE, "Finishing", reason="")
+		defaults_after, _ = report._load_saved_records(date(2026, 2, 14), date(2026, 2, 14))
+		self.assertIn((self.TEST_DATE, "Finishing"), defaults_after)
+		self.assertEqual(defaults_after[(self.TEST_DATE, "Finishing")]["achieved_target"], 980.0)
+
+		# Pruning deletes old pure-snapshot rows (> 90 days) but preserves old rows that have planned targets.
+		with patch.object(report, "_collect_actuals_for_spans", return_value=({}, {}, {})):
+			report.sync_target_tracking_snapshots(self.OLD_DATE, self.OLD_DATE)
+		report.save_planned_targets(
+			[{"target_date": self.OLD_DATE, "department": "Auto Cutting", "planned_target": 500}]
+		)
+		with patch.object(report, "_collect_actuals_for_spans", return_value=({}, {}, {})):
+			pruned = report.sync_target_tracking_snapshots(
+				self.TEST_DATE, self.TEST_DATE, prune_older_than_days=90
+			)
+		self.assertGreaterEqual(pruned["pruned"], 9)
+		old_defaults, _ = report._load_saved_records(date(2025, 1, 10), date(2025, 1, 10))
+		self.assertIn((self.OLD_DATE, "Auto Cutting"), old_defaults)
+		self.assertNotIn((self.OLD_DATE, "Packing"), old_defaults)
+
+		# Backdated source doc event invalidates snapshot_synced_on for a date inside the 90-day window.
+		recent_date = str(date.fromisoformat(str(frappe.utils.today())) - timedelta(days=5))
+		fake_doc = frappe._dict(doctype="SD YRP Cutting LaySheet", bundle_generated_date=recent_date)
+		report.invalidate_target_tracking_snapshot(fake_doc)
+		synced_left = frappe.db.count(
+			report.DOCTYPE, {"target_date": recent_date, "snapshot_synced_on": ["is", "set"]}
+		)
+		self.assertEqual(synced_left, 0)
+
+		# Cutting Plan cutting_location change invalidates its linked LaySheets' dates.
+		plan_doc = frappe._dict(
+			doctype="SD YRP Cutting Plan",
+			name="CP-TEST-LOC",
+			cutting_location="Machine Cutting",
+			is_manual_entry=0,
+			get_doc_before_save=lambda: frappe._dict(cutting_location="Manual Cutting", is_manual_entry=0),
+		)
+		with (
+			patch.object(report.frappe, "get_all", return_value=[recent_date]),
+			patch.object(report, "_expire_range_report_jobs") as expire_mock,
+		):
+			report.invalidate_target_tracking_snapshot(plan_doc)
+		expire_mock.assert_called_once()
+
+	def test_db_unique_constraint_and_concurrent_insert_recovery(self):
+		# First row inserted normally.
+		first = frappe.get_doc(
+			{
+				"doctype": report.DOCTYPE,
+				"target_date": self.TEST_DATE,
+				"department": "Finishing",
+				"style": "",
+				"planned_target": 1200,
+				"has_planned_target": 1,
+				"reason": "Initial",
+			}
+		)
+		first.insert()
+
+		# Even bypassing Python validate(), the DB unique index rejects a duplicate (target_date, department, style).
+		dup = frappe.get_doc(
+			{
+				"doctype": report.DOCTYPE,
+				"target_date": self.TEST_DATE,
+				"department": "Finishing",
+				"style": "",
+				"planned_target": 999,
+				"has_planned_target": 1,
+			}
+		)
+		with self.assertRaises((frappe.UniqueValidationError, frappe.DuplicateEntryError)):
+			dup.db_insert()
+		frappe.clear_last_message()
+
+		# Simulate a concurrent race in _persist_snapshot_rows where initial lookup saw None before insert collided.
+		real_find = report._find_whole_department_record_name
+		calls = {"n": 0}
+
+		def raced_find(target_date, department, *, for_update=False):
+			calls["n"] += 1
+			if calls["n"] == 1:
+				return None
+			return real_find(target_date, department, for_update=for_update)
+
+		defaults_cache = {}
+		msg_count_before = len(getattr(frappe.local, "message_log", []))
+		with patch.object(report, "_find_whole_department_record_name", side_effect=raced_find):
+			written = report._persist_snapshot_rows(
+				[
+					report._make_row(
+						date_str=self.TEST_DATE,
+						department="Finishing",
+						styles=["Roy"],
+						planned_target=0.0,
+						achieved_target=1080.0,
+						checking_op=None,
+						reason="",
+						has_custom_target=False,
+						is_sewing=False,
+						style_details=[],
+					)
+				],
+				defaults_cache,
+			)
+		self.assertEqual(written, 1)
+		self.assertEqual(len(getattr(frappe.local, "message_log", [])), msg_count_before)
+		self.assertEqual(
+			frappe.db.count(report.DOCTYPE, {"target_date": self.TEST_DATE, "department": "Finishing", "style": ""}),
+			1,
+		)
+		self.assertEqual(defaults_cache[(self.TEST_DATE, "Finishing")]["planned_target"], 1200.0)
+		self.assertEqual(defaults_cache[(self.TEST_DATE, "Finishing")]["achieved_target"], 1080.0)
+		self.assertEqual(defaults_cache[(self.TEST_DATE, "Finishing")]["diff"], -120.0)
+		self.assertEqual(defaults_cache[(self.TEST_DATE, "Finishing")]["achieved_pct"], 90.0)
+		self.assertEqual(defaults_cache[(self.TEST_DATE, "Finishing")]["reason"], "Initial")
+
+		# Simulate a concurrent race in _upsert_record (e.g. save_planned_targets racing with snapshot sync).
+		calls["n"] = 0
+		msg_count_before = len(getattr(frappe.local, "message_log", []))
+		with patch.object(report, "_find_whole_department_record_name", side_effect=raced_find):
+			updated = report._upsert_record(
+				self.TEST_DATE,
+				"Finishing",
+				planned_target=1500,
+				update_planned=True,
+			)
+		self.assertEqual(updated["name"], first.name)
+		self.assertEqual(updated["planned_target"], 1500.0)
+		self.assertEqual(updated["reason"], "Initial")
+		self.assertEqual(len(getattr(frappe.local, "message_log", [])), msg_count_before)
+		self.assertEqual(
+			frappe.db.count(report.DOCTYPE, {"target_date": self.TEST_DATE, "department": "Finishing", "style": ""}),
+			1,
+		)
+
+		# Editing an existing whole-department row to assign a style must be rejected.
+		existing_doc = frappe.get_doc(report.DOCTYPE, first.name)
+		existing_doc.style = "Roy"
+		with self.assertRaises(frappe.ValidationError):
+			existing_doc.save()
+		frappe.clear_last_message()
+
+		# Legacy per-style rows cannot be edited directly, but _cleanup_legacy_style_records can clear them when delete is disallowed.
+		legacy = frappe.get_doc(
+			{
+				"doctype": report.DOCTYPE,
+				"target_date": self.TEST_DATE,
+				"department": "Packing",
+				"style": "Legacy Style",
+				"planned_target": 500,
+				"has_planned_target": 1,
+				"reason": "Legacy reason",
+			}
+		)
+		legacy.db_insert()
+		legacy_reloaded = frappe.get_doc(report.DOCTYPE, legacy.name)
+		legacy_reloaded.planned_target = 600
+		with self.assertRaises(frappe.ValidationError):
+			legacy_reloaded.save()
+		frappe.clear_last_message()
+
+		with patch.object(report.frappe, "has_permission", return_value=False):
+			preserved = report._cleanup_legacy_style_records(
+				self.TEST_DATE, "Packing", clear_planned=True, clear_reason=False
+			)
+		self.assertEqual(preserved, "Legacy reason")
+		cleared = frappe.db.get_value(report.DOCTYPE, legacy.name, ["planned_target", "has_planned_target", "reason"], as_dict=True)
+		self.assertEqual(cleared.planned_target, 0)
+		self.assertEqual(cleared.has_planned_target, 0)
+		self.assertEqual(cleared.reason, "")

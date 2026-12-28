@@ -113,3 +113,17 @@ export function getLotCuttingPlans(lot) {
 export function getLotFinishingPlans(lot) {
 	return callRead(`${LOT_METHOD}.get_lot_finishing_plans`, { lot })
 }
+
+const TARGET_TRACKING_METHOD = "essdee_yrp.planning.reports.target_tracking"
+
+export function getTargetTrackingPlans(params) {
+	return callRead(`${TARGET_TRACKING_METHOD}.get_planned_targets`, params)
+}
+
+export function saveTargetTrackingPlans(entries) {
+	return callMethod(`${TARGET_TRACKING_METHOD}.save_planned_targets`, { entries })
+}
+
+export function saveTargetTrackingReason(params) {
+	return callMethod(`${TARGET_TRACKING_METHOD}.save_reason`, params)
+}

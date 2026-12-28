@@ -181,6 +181,26 @@ def get_reports() -> list[WebReport]:
 				"missing_bound": "background",
 			},
 		),
+		WebReport(
+			key="planning-target-tracking",
+			kind="callable",
+			runner="essdee_yrp.planning.reports.target_tracking.run",
+			access="essdee_yrp.planning.reports.target_tracking.require_access",
+			filters={"mode": "Select", "date": "Date"},
+			permission_doctypes=("SD YRP Target Tracking",),
+			dependency_doctypes="essdee_yrp.planning.reports.target_tracking.dependency_doctypes",
+			background="never",
+		),
+		WebReport(
+			key="planning-target-tracking-range",
+			kind="callable",
+			runner="essdee_yrp.planning.reports.target_tracking.run",
+			access="essdee_yrp.planning.reports.target_tracking.require_access",
+			filters={"mode": "Select", "from_date": "Date", "to_date": "Date"},
+			permission_doctypes=("SD YRP Target Tracking",),
+			dependency_doctypes="essdee_yrp.planning.reports.target_tracking.dependency_doctypes",
+			background="always",
+		),
 	]
 
 

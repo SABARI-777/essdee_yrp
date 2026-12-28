@@ -29,10 +29,13 @@ class TestPlanningWebCapabilities(TestCase):
 		patcher = patch.object(web_workspace.frappe, "has_permission", return_value=False)
 		self.work_order_permissions = patcher.start()
 		self.addCleanup(patcher.stop)
-		for key in ("inward_quantity", "inhouse_quantity", "month_wise_detail", "process_pending", "size_wise_stock", "colour_wise_diff", "work_in_progress", "supplier_pending"):
+		for key in ("inward_quantity", "inhouse_quantity", "month_wise_detail", "process_pending", "size_wise_stock", "colour_wise_diff", "work_in_progress", "supplier_pending", "target_tracking"):
 			patcher = patch.object(getattr(web_workspace, key), "can_view", return_value=False)
 			self.callable_reports[key] = patcher.start()
 			self.addCleanup(patcher.stop)
+		patcher = patch.object(web_workspace.target_tracking, "can_write", return_value=False)
+		patcher.start()
+		self.addCleanup(patcher.stop)
 		patcher = patch.object(
 			web_workspace, "permission_flags", return_value={"can_read": False, "can_write": False},
 		)
