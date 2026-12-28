@@ -1,6 +1,7 @@
 import { createRouter, createWebHistory } from "vue-router"
 
 import { departments } from "../departments/registry.js"
+import { ensureFullBootPermissions } from "./bootPermissions.js"
 import { getLockedRedirect, getWorkspaceHomeRedirect, LAYOUT_UNAVAILABLE_PATH } from "./departmentLock.js"
 import { getBuilderRedirect } from "../departments/workspace/builderAccess.js"
 import { getPermissionRedirect, NO_PERMISSION_PATH } from "./listPermission.js"
@@ -13,6 +14,8 @@ import { ACCOUNTS_ROUTES } from "../departments/accounts/accountsRoutes.js"
 import { MERCH_PD_ROUTES } from "../departments/merch-pd/merchPdRoutes.js"
 import { MERCH_PURCHASE_ROUTES } from "../departments/merch-purchase/merchPurchaseRoutes.js"
 import { QUALITY_ROUTES } from "../departments/quality/qualityRoutes.js"
+import { beginPrefetchNavigation, finishPrefetchNavigation } from "../departments/sales/portalListPrefetch.js"
+import { SALES_PORTAL_ROUTES } from "../departments/sales/salesPortalRoutes.js"
 
 const AdministratorPage = () => import("../components/AdministratorPage.vue")
 const ConfiguredWorkspace = () => import("../departments/workspace/ConfiguredWorkspace.vue")
@@ -435,6 +438,7 @@ const routes = [
 	{ path: "/sales/production-orders/:productionOrderId", name: "sales-production-order", component: ProductionOrder, props: true },
 	{ path: "/sales/item-prices", name: "sales-item-prices", component: SalesItemPricePage },
 	{ path: "/sales/reports", name: "sales-reports", component: SalesReports },
+	...(typeof SALES_PORTAL_ROUTES === "undefined" ? [] : SALES_PORTAL_ROUTES),
 	{ path: "/pd/products", name: PD_ROUTES.products, component: PdSection, props: { section: "products" } },
 	{ path: "/pd/products/new", name: PD_ROUTES.productNew, component: ProductPage },
 	{ path: "/pd/products/:productId/edit", name: PD_ROUTES.productEdit, component: ProductPage, props: true },
@@ -1519,10 +1523,46 @@ const router = createRouter({
 	routes,
 })
 
+let didStartInitialNav = false
+let activePrefetchNavId = null
+router.beforeEach((to, from) => {
+	const isInitial = !didStartInitialNav && !from?.matched?.length
+	didStartInitialNav = true
+	activePrefetchNavId = beginPrefetchNavigation({ isInitial: isInitial && Boolean(to.meta?.salesPortal) })
+})
+router.afterEach((_to, _from, failure) => {
+	if (activePrefetchNavId !== null) {
+		const navId = activePrefetchNavId
+		activePrefetchNavId = null
+		finishPrefetchNavigation(navId, { cancelled: Boolean(failure) })
+	}
+})
+router.onError(() => {
+	if (activePrefetchNavId !== null) {
+		const navId = activePrefetchNavId
+		activePrefetchNavId = null
+		finishPrefetchNavigation(navId, { cancelled: true })
+	}
+})
+
 let chunkReloadTarget = null
-router.beforeEach((to) => {
+router.beforeEach(async (to, from) => {
 	chunkReloadTarget = to
-	return getLockedRedirect(to) || getPermissionRedirect(to)
+	if (!to.meta?.salesPortal && globalThis.window?.frappe?.boot?.user?._partial_perms) {
+		await ensureFullBootPermissions()
+	}
+	const redirect = getLockedRedirect(to) || getPermissionRedirect(to)
+	if (redirect) return redirect
+	if (to.meta?.salesPortal) {
+		// Start matched portal component chunks in parallel with the guard and boot instead of waiting for beforeEach.
+		for (const record of to.matched) {
+			const component = record.components?.default
+			if (typeof component === "function") Promise.resolve().then(component).catch(() => null)
+		}
+		const { guardSalesPortalRoute } = await import("../departments/sales/portalGuard.js")
+		return guardSalesPortalRoute(to, from)
+	}
+	return undefined
 })
 router.afterEach(() => { chunkReloadTarget = null })
 

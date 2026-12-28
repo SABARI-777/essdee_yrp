@@ -4,7 +4,7 @@ import { canOpenList } from "../../router/listPermission.js"
 import { accountsLauncherItems, accountsReportTabs } from "../accounts/accountsViews.js"
 import { cutPanelReportTabs, cuttingReportTabs, finishingReportTabs, hrReportTabs, ieReportTabs, merchReportTabs, qualityReportTabs, salesReportTabs, sewingReportTabs, storeReportTabs } from "../departmentReports.js"
 import { ACCESSORY_STORE_WORKSPACE_KEYS, FABRIC_STORE_WORKSPACE_KEYS, storeSections, visibleStoreWorkspaces } from "../fabric-store/storeWorkspaces.js"
-import { CUT_PANEL_STORE_WORKSPACES, CUTTING_WORKSPACES, FINISHING_WORKSPACES, HR_WORKSPACES, IE_WORKSPACES, SALES_WORKSPACES, SEWING_WORKSPACES } from "../launcherCards.js"
+import { CUT_PANEL_STORE_WORKSPACES, CUTTING_WORKSPACES, FINISHING_WORKSPACES, HR_WORKSPACES, IE_WORKSPACES, SEWING_WORKSPACES } from "../launcherCards.js"
 import { merchPdLauncherItems } from "../merch-pd/merchPdViews.js"
 import { merchPurchaseLauncherItems } from "../merch-purchase/merchPurchaseViews.js"
 import { merchLauncherItems } from "../merch/merchViews.js"
@@ -14,6 +14,7 @@ import { loadPlanningReports } from "../planning/reports/planningReportLoader.js
 import { PURCHASE_REPORT_KEYS, PURCHASE_STORE_WORKSPACE_KEYS, purchaseLauncherItems } from "../purchase/purchaseViews.js"
 import { qualityLauncherItems } from "../quality/qualityWorkspaces.js"
 import { departments } from "../registry.js"
+import { getVisibleSalesCards } from "../sales/salesCards.js"
 
 const readable = (cards, sections) => cards.filter((card) => sections?.[card.key]?.can_read)
 
@@ -55,16 +56,16 @@ export const DEPARTMENT_CARD_SOURCES = {
 	purchase: storeDepartment("/purchase", PURCHASE_STORE_WORKSPACE_KEYS, PURCHASE_REPORT_KEYS, true),
 	"merch-purchase": merchDepartment(merchPurchaseLauncherItems, "merch_purchase", "merch-purchase"),
 	"merch-pd": merchDepartment(merchPdLauncherItems, "merch_pd", "merch"),
-	sales: (all) => ({ cards: readable(SALES_WORKSPACES, all.sales?.sections), reports: salesReportTabs(all.sales) }),
+	sales: async (all, options) => ({ cards: await getVisibleSalesCards(all.sales?.sections, options), reports: salesReportTabs(all.sales) }),
 	planning: planningDepartment,
 	pd: (all) => ({ cards: readable(pdLauncherItems(), all.pd?.sections), reports: [] }),
 	accounts: (all) => ({ cards: readable(accountsLauncherItems(), all.accounts?.sections), reports: accountsReportTabs(all.accounts?.reports) }),
 	hr: (all) => ({ cards: readable(HR_WORKSPACES, all.hr?.sections), reports: hrReportTabs(all.hr?.reports) }),
 }
 
-async function departmentEntries(department, all, { boot, lock }) {
-	const source = await DEPARTMENT_CARD_SOURCES[department.key](all)
-	const cards = source.cards.filter((card) => isWorkspaceInLayout(card, lock) && canOpenList(card.to, boot))
+async function departmentEntries(department, all, { boot, lock, includePartner = true }) {
+	const source = await DEPARTMENT_CARD_SOURCES[department.key](all, { includePartner })
+	const cards = source.cards.filter((card) => !card.external && isWorkspaceInLayout(card, lock) && canOpenList(card.to, boot))
 	const reportsCard = cards.find((card) => card.key === "reports")
 	const reports = reportsCard ? source.reports.map((report) => ({
 		...report,
@@ -76,8 +77,17 @@ async function departmentEntries(department, all, { boot, lock }) {
 	]
 }
 
+/** Permitted partner Sales cards for search, loaded lazily only when the user actually searches. */
+export async function getSalesPartnerEntries({ boot = undefined, lock = lockedDepartment } = {}) {
+	const sales = departments.find((department) => department.key === "sales")
+	if (!sales || isOutsideLayout(sales.path, lock)) return []
+	const cards = (await getVisibleSalesCards({}, { includePartner: true }))
+		.filter((card) => card.partner && !card.external && isWorkspaceInLayout(card, lock) && canOpenList(card.to, boot))
+	return cards.map((card) => ({ kind: "card", department: sales, item: card }))
+}
+
 /** Every card and report the user can open, across the departments in their UI layout (`lock`), in registry order. */
-export async function getDepartmentEntries(all = {}, { boot = undefined, lock = lockedDepartment } = {}) {
+export async function getDepartmentEntries(all = {}, { boot = undefined, lock = lockedDepartment, includePartner = true } = {}) {
 	const visible = departments.filter((department) => !isOutsideLayout(department.path, lock))
-	return (await Promise.all(visible.map((department) => departmentEntries(department, all, { boot, lock })))).flat()
+	return (await Promise.all(visible.map((department) => departmentEntries(department, all, { boot, lock, includePartner })))).flat()
 }
