@@ -2924,3 +2924,122 @@ class TestWorkEntryAPI(WorkEntryRoleMixin, FrappeTestCase):
 		self.assertEqual(submitted["details"][0]["lot"], open_folding_lot)
 		self.assertEqual(submitted["details"][0]["item"], "Sample Item")
 		self.assertEqual(submitted["details"][0]["rate"], 6.5)
+
+	def test_cutting_dual_pcs_and_dozen_rates_default_to_pcs_and_switch_by_uom(self):
+		"""When an item has both Pcs and Dozen Cutting rates, fetch defaults to Pcs and submit respects chosen UOM."""
+		frappe.set_user("Administrator")
+		dual_item = _ensure_test_item("_TEST-WE-DUAL-CUT-ITEM")
+		pcs_only_item = _ensure_test_item("_TEST-WE-PCS-ONLY-CUT-ITEM")
+		dual_lot = _ensure_test_lot("_TEST-WE-DUAL-CUT-LOT", dual_item)
+		pcs_only_lot = _ensure_test_lot("_TEST-WE-PCS-ONLY-CUT-LOT", pcs_only_item)
+
+		# Approve Pcs rate FIRST, then Dozen rate LATER (newer decided_on timestamp)
+		r_pcs = frappe.get_doc(
+			{
+				"doctype": "SD YRP Work Entry Item Rate",
+				"item": dual_item,
+				"operation": "Cutting",
+				"uom": "Pcs",
+				"rate": 3.0,
+				"status": "Approved",
+				"decided_on": "2026-12-01 10:00:00",
+			}
+		).insert(ignore_permissions=True)
+		r_doz = frappe.get_doc(
+			{
+				"doctype": "SD YRP Work Entry Item Rate",
+				"item": dual_item,
+				"operation": "Cutting",
+				"uom": "Dozen",
+				"rate": 24.0,
+				"status": "Approved",
+				"decided_on": "2026-12-10 15:00:00",
+			}
+		).insert(ignore_permissions=True)
+		_create_rate(pcs_only_item, "Cutting", 4.0, status="Approved", uom="Pcs")
+
+		cut_date_pcs = "2031-10-01"
+		cut_date_doz = "2031-10-02"
+		_create_test_laysheet(cut_date_pcs, "_TEST-CUTTER-DUAL-UOM", dual_lot, dual_item, 120, piece_rate=1)
+		_create_test_laysheet(cut_date_doz, "_TEST-CUTTER-DUAL-UOM", dual_lot, dual_item, 120, piece_rate=1)
+
+		# 1. Fetch defaults to Pcs (rate 3.0) even though Dozen was approved more recently
+		fetched = work_entry.fetch_cutting_production(date=cut_date_pcs)
+		row = next(r for r in fetched["rows"] if r["cutter"] == "_TEST-CUTTER-DUAL-UOM")
+		self.assertEqual(row["uom"], "Pcs")
+		self.assertEqual(row["rate_info"]["name"], r_pcs.name)
+		self.assertEqual(row["rate_info"]["rate"], 3.0)
+
+		# 2. Submitting with UOM='Pcs' picks the Pcs rate (120 * 3.0 = 360.0)
+		sub_pcs = work_entry.submit_cutting_batch(
+			{
+				"date": cut_date_pcs,
+				"unit": "Unit - 2",
+				"rows": [
+					{
+						"cutter": "_TEST-CUTTER-DUAL-UOM",
+						"employee": TEST_EMP_1,
+						"employee_name": "Dual Cutter",
+						"lot": dual_lot,
+						"item": dual_item,
+						"uom": "Pcs",
+						"qty": 120,
+					}
+				],
+			}
+		)
+		self.assertEqual(sub_pcs["created"][0]["details"][0]["uom"], "Pcs")
+		self.assertEqual(sub_pcs["created"][0]["details"][0]["rate"], 3.0)
+		self.assertEqual(sub_pcs["created"][0]["details"][0]["rate_source"], r_pcs.name)
+		self.assertEqual(sub_pcs["created"][0]["qty_by_uom"], "120 Pcs")
+		self.assertEqual(sub_pcs["created"][0]["total_amount"], 360.0)
+
+		# 3. Switching UOM to 'Dozen' converts display qty to Dozen (120 / 12 = 10 Dozen) & picks Dozen rate (10 * 24 = 240.0)
+		sub_doz = work_entry.submit_cutting_batch(
+			{
+				"date": cut_date_doz,
+				"unit": "Unit - 2",
+				"rows": [
+					{
+						"cutter": "_TEST-CUTTER-DUAL-UOM",
+						"employee": TEST_EMP_1,
+						"employee_name": "Dual Cutter",
+						"lot": dual_lot,
+						"item": dual_item,
+						"uom": "Dozen",
+						"qty": 120,
+					}
+				],
+			}
+		)
+		self.assertEqual(sub_doz["created"][0]["details"][0]["uom"], "Dozen")
+		self.assertEqual(sub_doz["created"][0]["details"][0]["rate"], 24.0)
+		self.assertEqual(sub_doz["created"][0]["details"][0]["rate_source"], r_doz.name)
+		self.assertEqual(sub_doz["created"][0]["qty_by_uom"], "10 Dozen")
+		self.assertEqual(sub_doz["created"][0]["total_amount"], 240.0)
+		listed_doz = work_entry.list_work_entries(
+			from_date=cut_date_doz,
+			to_date=cut_date_doz,
+			department_scope="cutting",
+		)
+		self.assertEqual(listed_doz["rows"][0]["qty_by_uom"], "10 Dozen")
+
+		# 4. Explicitly selecting UOM='Dozen' when no Dozen rate exists raises ValidationError instead of falling back to Pcs
+		with self.assertRaisesRegex(frappe.ValidationError, r"Cutting \(Dozen\)"):
+			work_entry.submit_cutting_batch(
+				{
+					"date": "2031-10-03",
+					"unit": "Unit - 2",
+					"rows": [
+						{
+							"cutter": "_TEST-CUTTER-DUAL-UOM",
+							"employee": TEST_EMP_1,
+							"employee_name": "Dual Cutter",
+							"lot": pcs_only_lot,
+							"item": pcs_only_item,
+							"uom": "Dozen",
+							"qty": 120,
+						}
+					],
+				}
+			)

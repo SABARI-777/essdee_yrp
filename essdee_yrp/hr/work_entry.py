@@ -395,14 +395,16 @@ def _format_number(value: float) -> str:
 	return f"{v:,.2f}".rstrip("0").rstrip(".")
 
 
-def _format_qty_by_uom(rows: list[dict]) -> tuple[str, dict[str, float]]:
+def _format_qty_by_uom(rows: list[dict], *, is_cutting: bool = False) -> tuple[str, dict[str, float]]:
 	by_uom: dict[str, float] = {}
 	for row in rows:
 		qty = flt(row.get("qty")) or flt(row.get("total_qty"))
 		if qty <= 0:
 			continue
 		uom = (row.get("uom") or DEFAULT_UOM).strip() or DEFAULT_UOM
-		by_uom[uom] = flt(by_uom.get(uom, 0.0) + qty)
+		row_is_cutting = is_cutting or (row.get("operation") or "").strip() == "Cutting"
+		display_qty = flt(qty / 12.0, 2) if (row_is_cutting and uom == "Dozen") else qty
+		by_uom[uom] = flt(by_uom.get(uom, 0.0) + display_qty, 2)
 	label = " · ".join(f"{_format_number(qty)} {uom}" for uom, qty in by_uom.items()) or "0"
 	return label, by_uom
 
@@ -508,7 +510,10 @@ def _serialize_work_entry(doc) -> dict:
 	items = [row["item"] for row in details if row.get("item")]
 	lots = list(dict.fromkeys(row["lot"] for row in details if row.get("lot")))
 	cutters = list(dict.fromkeys(row["cutter"] for row in details if row.get("cutter")))
-	qty_by_uom_label, qty_by_uom_map = _format_qty_by_uom(details)
+	qty_by_uom_label, qty_by_uom_map = _format_qty_by_uom(
+		details,
+		is_cutting=(doc.entry_type == "Cutting"),
+	)
 
 	return {
 		"name": doc.name,
@@ -615,8 +620,8 @@ def _build_rate_map_data(allowed_operations=None, items=None) -> tuple[list[dict
 		pairs.sort(
 			key=lambda pair: (
 				RATE_STATUS_PRIORITY.get(pair[0].get("status"), 9),
-				-_ts_for_sort(pair[0]),
 				0 if pair[1]["uom"] == DEFAULT_UOM else 1,
+				-_ts_for_sort(pair[0]),
 				pair[0].get("name") or "",
 			)
 		)
@@ -1232,6 +1237,13 @@ def fetch_cutting_production(date="", location="") -> dict:
 			or rate_by_key.get(f"{bucket['item']}||Cutting||Pcs")
 			or rate_by_key.get(f"{bucket['item']}||Cutting||Dozen")
 		)
+		row_uom = (
+			best_cut_rate.get("uom")
+			if (best_cut_rate and best_cut_rate.get("status") in ("Approved", "Pending"))
+			else None
+		) or DEFAULT_UOM
+		if best_cut_rate and best_cut_rate.get("uom") != row_uom:
+			best_cut_rate = rate_by_key.get(f"{bucket['item']}||Cutting||{row_uom}")
 		rows.append(
 			{
 				"cutter": bucket["cutter"],
@@ -1242,7 +1254,7 @@ def fetch_cutting_production(date="", location="") -> dict:
 				"item": bucket["item"],
 				"item_name": item_name_map.get(bucket["item"], bucket["item"]),
 				"operation": "Cutting",
-				"uom": (best_cut_rate.get("uom") if best_cut_rate else None) or DEFAULT_UOM,
+				"uom": row_uom,
 				"qty": flt(bucket["qty"]),
 				"laysheets": sorted(bucket["laysheets"]),
 				"rate_info": best_cut_rate,
@@ -1302,9 +1314,13 @@ def submit_cutting_batch(values, name=None) -> dict:
 			frappe.throw(_("Row {0}: For Cutting, UOM must be Pcs or Dozen.").format(idx), frappe.ValidationError)
 		cache_key = f"{item}||{req_uom}"
 		if cache_key not in rate_cache:
-			best = get_best_cutting_rate_for(item, preferred_uom=req_uom)
+			best = (
+				get_best_rate_for(item, "Cutting", req_uom)
+				if req_uom
+				else get_best_cutting_rate_for(item)
+			)
 			if not best or best.get("status") != "Approved" or flt(best.get("rate")) <= 0:
-				err_uom = (best.get("uom") if best else None) or req_uom or DEFAULT_UOM
+				err_uom = req_uom or (best.get("uom") if best else None) or DEFAULT_UOM
 				frappe.throw(format_unapproved_rate_error(item, "Cutting", best, err_uom), frappe.ValidationError)
 			rate_cache[cache_key] = best
 
@@ -1906,7 +1922,10 @@ def list_work_entries(
 		items = [c["item"] for c in children if c.get("item")]
 		lots = list(dict.fromkeys(c["lot"] for c in children if c.get("lot")))
 		cutters = list(dict.fromkeys(c["cutter"] for c in children if c.get("cutter")))
-		qty_label, qty_map = _format_qty_by_uom(children)
+		qty_label, qty_map = _format_qty_by_uom(
+			children,
+			is_cutting=(row.get("entry_type") == "Cutting"),
+		)
 
 		row["operations_summary"] = ", ".join(ops)
 		row["items_summary"] = _format_items_summary(items)
@@ -1963,7 +1982,7 @@ def list_work_entries(
 		live_children = frappe.get_all(
 			WORK_ENTRY_DETAIL_DOCTYPE,
 			filters={"parent": ["in", live_names], "parenttype": WORK_ENTRY_DOCTYPE},
-			fields=["uom", "qty", "excess_qty", "total_qty"],
+			fields=["operation", "uom", "qty", "excess_qty", "total_qty"],
 			limit_page_length=0,
 		)
 		kpi_qty_by_uom, _ = _format_qty_by_uom(live_children)
