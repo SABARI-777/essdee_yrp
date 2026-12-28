@@ -364,8 +364,24 @@ def make_process_work_order(lot_doc, process, from_location, supplier, expected_
 	return work_order
 
 
+def _is_cloth_process(process_name):
+	if not process_name:
+		return False
+	if cint(frappe.get_cached_value("YRP Process", process_name, "is_cloth_process")):
+		return True
+	if cint(frappe.get_cached_value("YRP Process", process_name, "is_group")):
+		process_doc = frappe.get_cached_doc("YRP Process", process_name)
+		sub_processes = [
+			row.process_name for row in process_doc.get("process_details") or [] if row.process_name
+		]
+		return bool(sub_processes) and all(
+			cint(frappe.get_cached_value("YRP Process", name, "is_cloth_process")) for name in sub_processes
+		)
+	return False
+
+
 def get_lot_simple_work_orders(lot):
-	"""Every draft and submitted Work Order of the lot, newest first."""
+	"""Every draft and submitted garment (non-cloth) Work Order of the lot, newest first."""
 	from essdee_yrp.overrides.work_order import PROCESS_COST_PENDING_FIELD
 
 	rows = frappe.get_all(
@@ -385,6 +401,7 @@ def get_lot_simple_work_orders(lot):
 		],
 		order_by="creation desc, name desc",
 	)
+	rows = [row for row in rows if not _is_cloth_process(row.process_name)]
 	if not rows:
 		return []
 	dcs_by_wo = {}

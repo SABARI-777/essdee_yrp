@@ -207,10 +207,50 @@ class TestLotWorkOrdersTab(IntegrationTestCase):
 		if not frappe.db.exists("SD YRP Lot", LOT):
 			self.skipTest(f"Seed lot {LOT} is not on this site")
 
-	def test_work_orders_tab_lists_every_work_order_of_the_lot(self):
+	def test_work_orders_tab_lists_every_non_cloth_work_order_of_the_lot(self):
 		names = [row.name for row in pwo.get_lot_simple_work_orders(LOT)]
-		existing = frappe.get_all("YRP Work Order", filters={"lot": LOT, "docstatus": ["<", 2]}, pluck="name")
+		existing = [
+			row.name
+			for row in frappe.get_all(
+				"YRP Work Order",
+				filters={"lot": LOT, "docstatus": ["<", 2]},
+				fields=["name", "process_name"],
+			)
+			if not pwo._is_cloth_process(row.process_name)
+		]
 		self.assertEqual(set(names), set(existing))
+
+
+class TestLotWorkOrdersClothFilter(UnitTestCase):
+	def test_excludes_cloth_process_work_orders(self):
+		wo_rows = [
+			frappe._dict(name="WO-PACK", process_name="Packing", process_cost_pending=0),
+			frappe._dict(name="WO-IRON", process_name="Ironing", process_cost_pending=0),
+			frappe._dict(name="WO-STITCH", process_name="Stitching", process_cost_pending=0),
+			frappe._dict(name="WO-CUT", process_name="Cutting", process_cost_pending=0),
+			frappe._dict(name="WO-WASH", process_name="Washing", process_cost_pending=0),
+			frappe._dict(name="WO-DYE", process_name="Dyeing", process_cost_pending=0),
+			frappe._dict(name="WO-KNIT", process_name="Knitting", process_cost_pending=0),
+		]
+		cloth_flags = {"Knitting": 1, "Dyeing": 1, "Washing": 1}
+
+		def fake_cached_value(doctype, name, fieldname):
+			if doctype == "YRP Process" and fieldname == "is_cloth_process":
+				return cloth_flags.get(name, 0)
+			if doctype == "YRP Process" and fieldname == "is_group":
+				return 0
+			return None
+
+		with (
+			patch.object(frappe, "get_all", side_effect=[wo_rows, []]),
+			patch.object(frappe, "get_cached_value", side_effect=fake_cached_value),
+		):
+			result = pwo.get_lot_simple_work_orders("DEMO-LOT-001")
+
+		self.assertEqual(
+			[row.name for row in result],
+			["WO-PACK", "WO-IRON", "WO-STITCH", "WO-CUT"],
+		)
 
 
 class TestLotStatus(UnitTestCase):
