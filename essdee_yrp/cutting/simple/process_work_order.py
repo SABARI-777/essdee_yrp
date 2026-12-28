@@ -52,6 +52,7 @@ def get_process_preview(lot, process=None, pieces=None, from_location=None):
 	rows = get_entered_pieces(pieces, balance) if pieces else balance
 	return {
 		"process": process,
+		"is_stitching": bool(process == ipd.stiching_process),
 		"primary_attribute": ipd.primary_item_attribute,
 		"colour_attribute": ipd.packing_attribute,
 		"pieces": [get_piece_row(lot_doc, ipd, process, row) for row in balance],
@@ -61,11 +62,24 @@ def get_process_preview(lot, process=None, pieces=None, from_location=None):
 	}
 
 
+def _get_stitching_work_order_rows(lot_doc, process, available, entered_rows):
+	"""All uncommitted cut pieces in the lot for Stitching, falling back to full location stock if cut_qty is unset."""
+	uncommitted = get_uncommitted_cut_quantities(lot_doc, process)
+	if uncommitted:
+		by_source = {row["source_row"]: flt(row["qty"]) for row in uncommitted}
+		for row in entered_rows or []:
+			src = row["source_row"]
+			if flt(row.get("qty")) > by_source.get(src, 0.0):
+				by_source[src] = flt(row["qty"])
+		return [{"source_row": src, "qty": qty} for src, qty in by_source.items() if qty > 0]
+	return [{"source_row": row["source_row"], "qty": flt(row["qty"])} for row in available if flt(row["qty"]) > 0]
+
+
 @frappe.whitelist(methods=["POST"])
 def create_process_work_order(
 	lot, process, from_location, supplier, rate, expected_delivery_date, pieces, make_dc=0, accessories=None
 ):
-	"""Submit a Work Order of `process` for the full available qty at `from_location` with its Process Cost at `rate`; with `make_dc`, create a draft DC for the entered `pieces`' panels and `accessories`."""
+	"""Submit a Work Order of `process` with its Process Cost at `rate`; for Stitching, include all cut pieces in the lot. With `make_dc`, create a draft DC for the entered `pieces`' panels and `accessories`."""
 	check_simple_user()
 	process = get_valid_process(process)
 	if flt(rate) <= 0:
@@ -85,8 +99,11 @@ def create_process_work_order(
 			)
 		)
 	entered_rows = get_entered_pieces(pieces, available)
-	selected_sources = {row["source_row"] for row in entered_rows}
-	work_order_rows = [row for row in available if row["source_row"] in selected_sources]
+	if process == ipd.stiching_process:
+		work_order_rows = _get_stitching_work_order_rows(lot_doc, process, available, entered_rows)
+	else:
+		selected_sources = {row["source_row"] for row in entered_rows}
+		work_order_rows = [row for row in available if row["source_row"] in selected_sources]
 	work_order = make_process_work_order(
 		lot_doc, process, from_location, supplier, expected_delivery_date, rate, work_order_rows
 	)

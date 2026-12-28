@@ -202,10 +202,19 @@ def make_delivery_challan(work_order, from_location, quantities, secondary_quant
 	secondary_map = {_normalize_row_key(key): value for key, value in (secondary_quantities or {}).items()}
 	for row in rows:
 		key = _row_key(row)
-		qty = unmatched.pop(key, 0)
+		fallback_key = (key[0], key[1], "")
+		if key in unmatched:
+			qty = unmatched.pop(key, 0)
+			sec_key = key
+		elif key[2] and fallback_key in unmatched:
+			qty = unmatched.pop(fallback_key, 0)
+			sec_key = fallback_key
+		else:
+			qty = 0
+			sec_key = key if key in secondary_map else fallback_key
 		row["qty"] = row["delivered_quantity"] = qty
-		if qty > 0 and key in secondary_map:
-			apply_secondary_to_row(row, secondary_map[key], row.get("item_variant"))
+		if qty > 0 and sec_key in secondary_map:
+			apply_secondary_to_row(row, secondary_map[sec_key], row.get("item_variant"))
 	if any(unmatched.values()):
 		frappe.throw(_("The lot's deliverables changed. Close the popup and add the lot again."))
 	location = get_single_location_options(supplier=from_location)

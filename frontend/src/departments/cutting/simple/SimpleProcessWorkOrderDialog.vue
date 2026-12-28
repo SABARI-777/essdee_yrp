@@ -26,7 +26,7 @@
 			<template v-else-if="pieceSections.length">
 				<h3 class="simple-process-heading">Pieces for this Work Order</h3>
 				<SimpleDeliverablesGrid :sections="pieceSections" />
-				<p class="erp-help-text">The Work Order is created for the full available quantity in {{ values.fromLocation || "the selected location" }} for each size with quantity above 0 (rows with 0 are omitted).<span v-if="values.makeDc"> A draft DC is created for the quantities entered above.</span></p>
+				<p class="erp-help-text"><template v-if="isStitching">The Stitching Work Order includes all cut pieces in the lot.</template><template v-else>The Work Order is created for the full available quantity in {{ values.fromLocation || "the selected location" }} for each size with quantity above 0 (rows with 0 are omitted).</template><span v-if="values.makeDc"> A draft DC is created for the quantities entered above.</span></p>
 				<details v-if="values.makeDc && accessorySections.length" class="simple-accessories">
 					<summary><strong>Accessories</strong><span>{{ accessoriesLoading ? "Updating…" : `${accessorySections.length} items · fill what goes in this DC` }}</span><i class="pi pi-chevron-down" aria-hidden="true" /></summary>
 					<SimpleDeliverablesGrid :sections="accessorySections" />
@@ -75,6 +75,7 @@ const accessoriesLoading = ref(false)
 const saving = ref(false)
 const error = ref("")
 const rateHint = ref("")
+const isStitching = ref(false)
 let primaryAttribute = ""
 let colourAttribute = ""
 let previewRequest = 0
@@ -92,6 +93,7 @@ async function reset() {
 	clearTimeout(accessoryTimer)
 	accessoriesLoading.value = false
 	rateHint.value = ""
+	isStitching.value = false
 	Object.assign(values, { process: "", fromLocation: getDefaultFromSupplier() || props.defaultFromLocation || "", supplier: "", rate: null, expectedDeliveryDate: "", makeDc: true })
 	await nextTick()
 	resetting = false
@@ -138,6 +140,7 @@ async function loadPreview(process) {
 		}
 		primaryAttribute = preview.primary_attribute
 		colourAttribute = preview.colour_attribute || ""
+		isStitching.value = Boolean(preview.is_stitching)
 		pieceSections.value = pieceGrid(preview.pieces, primaryAttribute, colourAttribute)
 		accessorySections.value = accessoryGrid(preview.accessories || [], primaryAttribute, [], colourAttribute)
 	} catch (reason) {

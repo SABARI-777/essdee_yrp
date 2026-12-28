@@ -267,6 +267,7 @@ test("Create Work Order dialog previews available qty by fromLocation and explai
 	assert.match(dialog, /watch\(\(\) => values\.fromLocation/)
 	assert.doesNotMatch(dialog, /if \(props\.visible && previous && process && process !== previous\) loadPreview\(process\)/)
 	assert.match(dialog, /autoSettingProcess/)
+	assert.match(dialog, /The Stitching Work Order includes all cut pieces in the lot/)
 	assert.match(dialog, /full available quantity in/)
 	assert.match(dialog, /rows with 0 are omitted/)
 	assert.match(dialog, /Draft DC \$\{result\.delivery_challan\}/)

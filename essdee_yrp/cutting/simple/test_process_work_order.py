@@ -115,9 +115,9 @@ class TestProcessQuantities(UnitTestCase):
 		):
 			rows = pwo.get_location_available_pieces(lot, ipd, "Stitching", FROM_SUPPLIER)
 		# R1 limited by 14 sleeves / 2 = 7 complete pieces; R2 has 0 Back panels.
-		self.assertEqual(rows, [{"source_row": "R1", "qty": 7.0}])
+		self.assertEqual([(row["source_row"], row["qty"]) for row in rows], [("R1", 7.0)])
 
-	def test_create_process_work_order_uses_full_location_qty_and_omits_zero_rows(self):
+	def test_create_stitching_work_order_includes_all_cut_panels_even_when_zero_entered(self):
 		available = [
 			{"source_row": "R1", "qty": 10.0},
 			{"source_row": "R2", "qty": 8.0},
@@ -128,14 +128,24 @@ class TestProcessQuantities(UnitTestCase):
 			{"source_row": "R2", "qty": 0.0},
 			{"source_row": "R3", "qty": 2.0},
 		]
+		uncommitted_cut = [
+			{"source_row": "R1", "qty": 10.0},
+			{"source_row": "R2", "qty": 8.0},
+			{"source_row": "R3", "qty": 6.0},
+		]
 		fake_wo = frappe._dict(name="WO-1", process_cost="PC-1", deliverables=[])
 		with (
 			patch.object(pwo, "check_simple_user"),
 			patch.object(pwo, "get_valid_process", return_value="Stitching"),
 			patch.object(pwo.frappe.db, "exists", return_value=True),
 			patch.object(pwo.frappe.db, "get_value", return_value="LOT-1"),
-			patch.object(pwo, "get_lot_and_ipd", return_value=(frappe._dict(name="LOT-1"), frappe._dict(item="Tee"))),
+			patch.object(
+				pwo,
+				"get_lot_and_ipd",
+				return_value=(frappe._dict(name="LOT-1"), frappe._dict(item="Tee", stiching_process="Stitching")),
+			),
 			patch.object(pwo, "get_location_available_pieces", return_value=available),
+			patch.object(pwo, "get_uncommitted_cut_quantities", return_value=uncommitted_cut),
 			patch.object(pwo, "make_process_work_order", return_value=fake_wo) as make_wo,
 			patch.object(pwo, "get_dc_quantities", return_value={("Tee-Cut-S-Front", "{}"): 3.0}) as dc_qty,
 			patch.object(pwo, "make_delivery_challan", return_value="DC-1") as make_dc,
@@ -143,12 +153,51 @@ class TestProcessQuantities(UnitTestCase):
 			result = pwo.create_process_work_order(
 				"LOT-1", "Stitching", FROM_SUPPLIER, TO_SUPPLIER, 8, add_days(nowdate(), 2), json.dumps(entered_payload), make_dc=1
 			)
-		# Work Order gets full location qty for non-zero rows only (R2 with qty 0 is omitted); DC gets entered qty.
-		self.assertEqual(make_wo.call_args.args[6], [{"source_row": "R1", "qty": 10.0}, {"source_row": "R3", "qty": 6.0}])
+		# Stitching Work Order includes ALL cut pieces in the lot (including R2 where 0 was entered); DC gets only entered qty.
+		self.assertEqual(
+			make_wo.call_args.args[6],
+			[{"source_row": "R1", "qty": 10.0}, {"source_row": "R2", "qty": 8.0}, {"source_row": "R3", "qty": 6.0}],
+		)
 		self.assertEqual(dc_qty.call_args.args[4], [{"source_row": "R1", "qty": 3.0}, {"source_row": "R3", "qty": 2.0}])
 		make_dc.assert_called_once()
 		self.assertEqual(result["work_order"], "WO-1")
 		self.assertEqual(result["delivery_challan"], "DC-1")
+
+	def test_create_non_stitching_work_order_uses_full_location_qty_and_omits_zero_rows(self):
+		available = [
+			{"source_row": "R1", "qty": 10.0},
+			{"source_row": "R2", "qty": 8.0},
+			{"source_row": "R3", "qty": 6.0},
+		]
+		entered_payload = [
+			{"source_row": "R1", "qty": 3.0},
+			{"source_row": "R2", "qty": 0.0},
+			{"source_row": "R3", "qty": 2.0},
+		]
+		fake_wo = frappe._dict(name="WO-2", process_cost="PC-2", deliverables=[])
+		with (
+			patch.object(pwo, "check_simple_user"),
+			patch.object(pwo, "get_valid_process", return_value="Ironing"),
+			patch.object(pwo.frappe.db, "exists", return_value=True),
+			patch.object(pwo.frappe.db, "get_value", return_value="LOT-1"),
+			patch.object(
+				pwo,
+				"get_lot_and_ipd",
+				return_value=(frappe._dict(name="LOT-1"), frappe._dict(item="Tee", stiching_process="Stitching")),
+			),
+			patch.object(pwo, "get_location_available_pieces", return_value=available),
+			patch.object(pwo, "make_process_work_order", return_value=fake_wo) as make_wo,
+			patch.object(pwo, "get_dc_quantities", return_value={("Tee-Piece-S", "{}"): 3.0}) as dc_qty,
+			patch.object(pwo, "make_delivery_challan", return_value="DC-2") as make_dc,
+		):
+			result = pwo.create_process_work_order(
+				"LOT-1", "Ironing", FROM_SUPPLIER, TO_SUPPLIER, 8, add_days(nowdate(), 2), json.dumps(entered_payload), make_dc=1
+			)
+		self.assertEqual(make_wo.call_args.args[6], [{"source_row": "R1", "qty": 10.0}, {"source_row": "R3", "qty": 6.0}])
+		self.assertEqual(dc_qty.call_args.args[4], [{"source_row": "R1", "qty": 3.0}, {"source_row": "R3", "qty": 2.0}])
+		make_dc.assert_called_once()
+		self.assertEqual(result["work_order"], "WO-2")
+		self.assertEqual(result["delivery_challan"], "DC-2")
 
 
 class TestCreateProcessWorkOrder(IntegrationTestCase):
