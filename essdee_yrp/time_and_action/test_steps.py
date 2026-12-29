@@ -38,7 +38,7 @@ def add(
 
 
 class StepTestCase(TimeAndActionTestCase):
-	"""Start 02-11-2026, no holidays: YARN 04-11, TRIMS 05-11, KNIT 08-11, CUT 09-11 (delivery)."""
+	"""Start 02-11-2026, no holidays: YARN 04-11, TRIMS 05-11, KNIT 07-11, CUT 08-11 (delivery)."""
 
 	def setUp(self):
 		use_company_holidays([], "2025-01-01", "2028-12-31")
@@ -63,26 +63,26 @@ class TestUpdateActions(StepTestCase):
 		doc = self.doc()
 		self.assertEqual([row.action for row in doc.details][3], PRINT)
 		rows = self.rows()
-		self.assertEqual(getdate(rows[PRINT].rescheduled_date), getdate("2026-11-10"))
-		self.assertEqual(getdate(rows[PRINT].date), getdate("2026-11-10"))
-		self.assertEqual(getdate(rows[PRINT].planned_start_date), getdate("2026-11-10"))
-		self.assertEqual(getdate(rows["TA-TEST-CUT"].rescheduled_date), getdate("2026-11-11"))
-		self.assertEqual(getdate(rows["TA-TEST-CUT"].date), getdate("2026-11-09"))
-		self.assertEqual(getdate(doc.end_date), getdate("2026-11-11"))
+		self.assertEqual(getdate(rows[PRINT].rescheduled_date), getdate("2026-11-09"))
+		self.assertEqual(getdate(rows[PRINT].date), getdate("2026-11-09"))
+		self.assertEqual(getdate(rows[PRINT].planned_start_date), getdate("2026-11-09"))
+		self.assertEqual(getdate(rows["TA-TEST-CUT"].rescheduled_date), getdate("2026-11-10"))
+		self.assertEqual(getdate(rows["TA-TEST-CUT"].date), getdate("2026-11-08"))
+		self.assertEqual(getdate(doc.end_date), getdate("2026-11-10"))
 		self.assertEqual(self.dependencies(PRINT), ["TA-TEST-KNIT"])
 		self.assertIn(PRINT, self.dependencies("TA-TEST-CUT"))
 
 	def test_preview_reports_delivery_impact_without_saving(self):
 		result = preview_update_actions(self.name, add=[add()])
-		self.assertEqual(getdate(result["delivery_date_before"]), getdate("2026-11-09"))
-		self.assertEqual(getdate(result["delivery_date_after"]), getdate("2026-11-11"))
+		self.assertEqual(getdate(result["delivery_date_before"]), getdate("2026-11-08"))
+		self.assertEqual(getdate(result["delivery_date_after"]), getdate("2026-11-10"))
 		self.assertEqual(result["delivery_days_moved"], 2)
 		self.assertIn(PRINT, [row["action"] for row in result["rows"]])
 		self.assertNotIn(PRINT, self.rows())
 
 	def test_remove_pulls_dates_in_and_unlinks_dependents(self):
 		result = preview_update_actions(self.name, remove=["TA-TEST-KNIT"])
-		self.assertEqual(result["delivery_days_moved"], -3)
+		self.assertEqual(result["delivery_days_moved"], -2)
 		update_actions(self.name, remove=["TA-TEST-KNIT"])
 		rows = self.rows()
 		self.assertNotIn("TA-TEST-KNIT", rows)
@@ -211,20 +211,20 @@ def edit(action, *depends_on):
 class TestEditDependencies(StepTestCase):
 	"""Edit Dependencies (requirement 31) runs in the same Update Action batch."""
 
-	def test_adding_a_dependency_keeps_sequential_dates(self):
+	def test_adding_a_dependency_pushes_dates_out(self):
 		update_actions(self.name, edit=[edit("TA-TEST-KNIT", "TA-TEST-YARN", "TA-TEST-TRIMS")])
 		rows = self.rows()
 		self.assertEqual(self.dependencies("TA-TEST-KNIT"), ["TA-TEST-TRIMS", "TA-TEST-YARN"])
 		self.assertEqual(getdate(rows["TA-TEST-KNIT"].rescheduled_date), getdate("2026-11-08"))
 		self.assertEqual(getdate(self.doc().end_date), getdate("2026-11-09"))
 
-	def test_dropping_a_dependency_keeps_sequential_dates(self):
+	def test_dropping_a_dependency_pulls_dates_in(self):
 		result = preview_update_actions(self.name, edit=[edit("TA-TEST-CUT", "TA-TEST-TRIMS")])
-		self.assertEqual(result["delivery_days_moved"], 0)
+		self.assertEqual(result["delivery_days_moved"], -2)
 		self.assertEqual(self.dependencies("TA-TEST-CUT"), ["TA-TEST-KNIT", "TA-TEST-TRIMS"])
 		update_actions(self.name, edit=[edit("TA-TEST-CUT", "TA-TEST-TRIMS")])
 		self.assertEqual(self.dependencies("TA-TEST-CUT"), ["TA-TEST-TRIMS"])
-		self.assertEqual(getdate(self.doc().end_date), getdate("2026-11-09"))
+		self.assertEqual(getdate(self.doc().end_date), getdate("2026-11-06"))
 
 	def test_edit_is_logged(self):
 		update_actions(self.name, edit=[edit("TA-TEST-CUT", "TA-TEST-KNIT", "TA-TEST-YARN")])
@@ -270,7 +270,7 @@ class TestEditDependencies(StepTestCase):
 	def test_frappe_call_with_string_edit(self):
 		args = {"time_and_action": self.name, "edit": json.dumps([edit("TA-TEST-CUT", "TA-TEST-TRIMS")])}
 		result = frappe.call("essdee_yrp.time_and_action.steps.preview_update_actions", **args)
-		self.assertEqual(result["delivery_days_moved"], 0)
+		self.assertEqual(result["delivery_days_moved"], -2)
 		frappe.call("essdee_yrp.time_and_action.steps.update_actions", **args)
 		self.assertEqual(self.dependencies("TA-TEST-CUT"), ["TA-TEST-TRIMS"])
 
@@ -286,26 +286,25 @@ class TestEditLeadTime(StepTestCase):
 	"""Edit Lead Time runs in the Update Action batch and recalculates downstream rescheduled dates."""
 
 	def test_increasing_lead_time_recalculates_action_and_all_next_actions(self):
-		# Baseline: YARN (2d) 04-11, TRIMS (1d) 05-11, KNIT (3d) 08-11, CUT (1d) 09-11
+		# Baseline: YARN (2d) 04-11, TRIMS (3d) 05-11, KNIT (3d after YARN) 07-11, CUT (1d after KNIT, TRIMS) 08-11
 		update_actions(self.name, edit=[edit_lead("TA-TEST-YARN", 5)])
 		rows = self.rows()
 		self.assertEqual(rows["TA-TEST-YARN"].lead_time, 5)
 		self.assertEqual(getdate(rows["TA-TEST-YARN"].rescheduled_date), getdate("2026-11-07"))
 		self.assertEqual(getdate(rows["TA-TEST-YARN"].date), getdate("2026-11-04"))
-		self.assertEqual(getdate(rows["TA-TEST-TRIMS"].rescheduled_date), getdate("2026-11-08"))
-		self.assertEqual(getdate(rows["TA-TEST-KNIT"].rescheduled_date), getdate("2026-11-11"))
-		self.assertEqual(getdate(rows["TA-TEST-CUT"].rescheduled_date), getdate("2026-11-12"))
-		self.assertEqual(getdate(self.doc().end_date), getdate("2026-11-12"))
+		self.assertEqual(getdate(rows["TA-TEST-KNIT"].rescheduled_date), getdate("2026-11-10"))
+		self.assertEqual(getdate(rows["TA-TEST-CUT"].rescheduled_date), getdate("2026-11-11"))
+		self.assertEqual(getdate(self.doc().end_date), getdate("2026-11-11"))
 
 	def test_decreasing_lead_time_preview_pulls_dates_in_without_saving(self):
 		result = preview_update_actions(self.name, edit=[edit_lead("TA-TEST-KNIT", 1)])
-		self.assertEqual(getdate(result["delivery_date_before"]), getdate("2026-11-09"))
-		self.assertEqual(getdate(result["delivery_date_after"]), getdate("2026-11-07"))
+		self.assertEqual(getdate(result["delivery_date_before"]), getdate("2026-11-08"))
+		self.assertEqual(getdate(result["delivery_date_after"]), getdate("2026-11-06"))
 		self.assertEqual(result["delivery_days_moved"], -2)
 		preview_rows = {row["action"]: row for row in result["rows"]}
 		self.assertEqual(preview_rows["TA-TEST-KNIT"]["lead_time"], 1)
-		self.assertEqual(getdate(preview_rows["TA-TEST-KNIT"]["rescheduled_date"]), getdate("2026-11-06"))
-		self.assertEqual(getdate(preview_rows["TA-TEST-CUT"]["rescheduled_date"]), getdate("2026-11-07"))
+		self.assertEqual(getdate(preview_rows["TA-TEST-KNIT"]["rescheduled_date"]), getdate("2026-11-05"))
+		self.assertEqual(getdate(preview_rows["TA-TEST-CUT"]["rescheduled_date"]), getdate("2026-11-06"))
 		self.assertEqual(self.rows()["TA-TEST-KNIT"].lead_time, 3)
 
 	def test_editing_lead_time_of_dated_action_is_refused(self):

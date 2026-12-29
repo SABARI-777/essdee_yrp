@@ -66,25 +66,6 @@ export function getDependsOn(row) {
 	return Object.keys(row?.depends_on || {})
 }
 
-/** True when at least one row uses explicit dependencies instead of purely sequential order. */
-export function hasExplicitDependencies(rows) {
-	return (rows || []).some((row) => getDependsOn(row).length > 0)
-}
-
-/** Sequential T&As leave Depends On empty so new rows follow row order without locking; explicit-dependency T&As chain from `afterAction`. */
-export function getDefaultDependsOn(rows, afterAction) {
-	return afterAction && hasExplicitDependencies(rows) ? [afterAction] : []
-}
-
-/** On explicit-dependency T&As, link undated downstream rows that currently wait on `afterAction` to wait on the inserted step too. */
-export function getDefaultRequiredBy(rows, afterAction) {
-	if (!afterAction || !hasExplicitDependencies(rows)) return []
-	return rows
-		.slice(getSlotIndex(rows, afterAction))
-		.filter((row) => !row.actual_date && getDependsOn(row).includes(afterAction))
-		.map((row) => row.action)
-}
-
 /** Keep the Add form's slot and dependency picks valid after rows change (e.g. a row is removed). */
 export function reconcileAddForm(rows, form) {
 	const slots = getInsertSlots(rows)
@@ -93,8 +74,8 @@ export function reconcileAddForm(rows, form) {
 	if (!hasSlot) {
 		return {
 			after_action: afterAction,
-			depends_on: getDefaultDependsOn(rows, afterAction),
-			required_by: getDefaultRequiredBy(rows, afterAction),
+			depends_on: afterAction ? [afterAction] : [],
+			required_by: [],
 		}
 	}
 	const validDependsOn = new Set(getDependsOnOptions(rows, afterAction))

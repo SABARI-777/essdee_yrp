@@ -90,7 +90,7 @@ import MultiSelectField from "../../../components/common/MultiSelectField.vue"
 import { formatDisplayDate } from "../../../utils/dateFormat.js"
 import { getImpact } from "./timeAndAction.js"
 import {
-	describeActionChanges, getDefaultDependsOn, getDefaultRequiredBy, getDependsOn, getDependsOnOptions, getEditDependsOnOptions,
+	describeActionChanges, getDependsOn, getDependsOnOptions, getEditDependsOnOptions,
 	getInsertSlots, getRequiredByOptions, pruneEditsForRemove, reconcileAddForm, setDependencyEdit, setLeadTimeEdit,
 } from "./timeAndActionSteps.js"
 
@@ -147,12 +147,8 @@ function reset() {
 }
 
 function resetForm() {
-	const after = slots.value[0]?.value ?? null
-	Object.assign(form, emptyForm(), {
-		after_action: after,
-		depends_on: getDefaultDependsOn(rows.value, after),
-		required_by: getDefaultRequiredBy(rows.value, after),
-	})
+	Object.assign(form, emptyForm(), { after_action: slots.value[0]?.value ?? null })
+	form.depends_on = form.after_action ? [form.after_action] : []
 }
 
 function syncFormWithRows() {
@@ -167,8 +163,8 @@ watch(() => form.action, async (action) => {
 })
 
 watch(() => form.after_action, (after) => {
-	form.depends_on = getDefaultDependsOn(rows.value, after)
-	form.required_by = getDefaultRequiredBy(rows.value, after)
+	form.depends_on = after ? [after] : []
+	form.required_by = form.required_by.filter((action) => requiredByOptions.value.includes(action))
 })
 
 const asOption = (action) => ({ label: action, value: action })

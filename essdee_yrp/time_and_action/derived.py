@@ -42,7 +42,7 @@ def apply_schedule(doc) -> None:
 
 
 def set_row_dates(row, expected, holidays: HolidayCalendar) -> None:
-	"""Rescheduled dates chain sequentially from the previous row's effective date; a dated row is compared against it."""
+	"""Rescheduled dates follow the dependencies for every row; a dated row is compared against them."""
 	row.update({"rescheduled_date": expected, "rescheduled_start_date": expected})
 	if not row.actual_date:
 		row.update({"completed": 0, "date_diff": 0, "performance": 0, "actual_delay": 0})

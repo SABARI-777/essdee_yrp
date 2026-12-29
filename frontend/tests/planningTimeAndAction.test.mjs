@@ -10,8 +10,8 @@ import {
 	getDocumentBack, getReviseMessage, getRowStatus, getRunningDelay, getSaveMessage, reportCell, reportTone, resolveQueueSelection,
 } from "../src/departments/planning/time-and-action/timeAndAction.js"
 import {
-	describeActionChanges, getDefaultDependsOn, getDefaultRequiredBy, getDependsOn, getDependsOnOptions, getEditDependsOnOptions,
-	getInsertSlots, getLastDatedIndex, getRemovableActions, getRequiredByOptions, hasExplicitDependencies, pruneEditsForRemove,
+	describeActionChanges, getDependsOn, getDependsOnOptions, getEditDependsOnOptions,
+	getInsertSlots, getLastDatedIndex, getRemovableActions, getRequiredByOptions, pruneEditsForRemove,
 	reconcileAddForm, setDependencyEdit, setLeadTimeEdit,
 } from "../src/departments/planning/time-and-action/timeAndActionSteps.js"
 import { useTimeAndActionEditor } from "../src/departments/planning/time-and-action/useTimeAndActionEditor.js"
@@ -344,37 +344,19 @@ test("queue refresh advances selection when saved T&A drops out, keeps surviving
 	assert.match(panel, /function completed\(\) \{\n\temit\("changed"\)\n\tload\(\)\n\}/)
 })
 
-test("Update Action leaves Depends On empty on sequential T&As and chains both sides on explicit-dependency T&As", () => {
-	const sequentialRows = [
-		{ action: "CUTTING", actual_date: "2026-11-05", depends_on: {} },
-		{ action: "SEWING", actual_date: null, depends_on: {} },
-		{ action: "PACKING", actual_date: null, depends_on: {} },
-	]
-	assert.equal(hasExplicitDependencies(sequentialRows), false)
-	assert.deepEqual(getDefaultDependsOn(sequentialRows, "SEWING"), [])
-	assert.deepEqual(getDefaultRequiredBy(sequentialRows, "SEWING"), [])
-
+test("Update Action reconciles stale Add form picks when rows change without auto-linking required_by", () => {
 	const explicitRows = [
 		{ action: "CUTTING", actual_date: "2026-11-05", depends_on: {} },
 		{ action: "SEWING", actual_date: null, depends_on: { CUTTING: "2026-11-05" } },
 		{ action: "IRONING", actual_date: null, depends_on: { CUTTING: "2026-11-05" } },
 		{ action: "PACKING", actual_date: null, depends_on: { SEWING: null } },
 	]
-	assert.equal(hasExplicitDependencies(explicitRows), true)
-	assert.deepEqual(getDefaultDependsOn(explicitRows, "CUTTING"), ["CUTTING"])
-	assert.deepEqual(getDefaultRequiredBy(explicitRows, "CUTTING"), ["SEWING", "IRONING"])
-	assert.deepEqual(getDefaultDependsOn(explicitRows, "SEWING"), ["SEWING"])
-	assert.deepEqual(getDefaultRequiredBy(explicitRows, "SEWING"), ["PACKING"])
-	assert.deepEqual(getDefaultDependsOn(explicitRows, null), [])
-	assert.deepEqual(getDefaultRequiredBy(explicitRows, null), [])
-
 	const dialog = taSource("UpdateActionsDialog.vue")
-	assert.match(dialog, /depends_on: getDefaultDependsOn\(rows\.value, after\)/)
-	assert.match(dialog, /required_by: getDefaultRequiredBy\(rows\.value, after\)/)
+	assert.match(dialog, /form\.depends_on = after \? \[after\] : \[\]/)
 	assert.match(dialog, /syncFormWithRows\(\)/)
 	const desk = readFileSync(new URL("../../essdee_yrp/public/js/TimeAndAction/TandAUpdateActions.js", import.meta.url), "utf8")
-	assert.match(desk, /dialog\.set_value\("depends_on", default_depends_on\(rows\(\), after\)\)/)
-	assert.match(desk, /dialog\.set_value\("required_by", default_required_by\(rows\(\), after\)\)/)
+	assert.match(desk, /dialog\.set_value\("depends_on", after \? \[after\] : \[\]\)/)
+	assert.match(desk, /dialog\.set_value\("required_by", \[\]\)/)
 
 	// Removing SEWING prunes it from form.required_by without changing a still-valid after_action.
 	const withoutSewing = explicitRows.filter((row) => row.action !== "SEWING")
@@ -382,10 +364,10 @@ test("Update Action leaves Depends On empty on sequential T&As and chains both s
 		reconcileAddForm(withoutSewing, { after_action: "CUTTING", depends_on: ["CUTTING"], required_by: ["SEWING", "IRONING"] }),
 		{ after_action: "CUTTING", depends_on: ["CUTTING"], required_by: ["IRONING"] },
 	)
-	// Removing the currently selected after_action resets Position to the first valid slot and recomputes defaults.
+	// Removing the currently selected after_action resets Position to the first valid slot, defaults depends_on to it, and leaves required_by empty.
 	assert.deepEqual(
 		reconcileAddForm(withoutSewing, { after_action: "SEWING", depends_on: ["SEWING"], required_by: ["PACKING"] }),
-		{ after_action: "CUTTING", depends_on: ["CUTTING"], required_by: ["IRONING"] },
+		{ after_action: "CUTTING", depends_on: ["CUTTING"], required_by: [] },
 	)
 })
 

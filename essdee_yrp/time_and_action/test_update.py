@@ -54,7 +54,7 @@ class TestUpdateActualDates(TimeAndActionTestCase):
 		knit = next(row for row in doc.details if row.action == "TA-TEST-KNIT")
 		self.assertEqual(getdate(doc.details[0].actual_date), getdate("2026-11-10"))
 		self.assertEqual(doc.details[0].reason, "yarn late")
-		self.assertEqual(getdate(knit.rescheduled_date), getdate("2026-11-14"))
+		self.assertEqual(getdate(knit.rescheduled_date), getdate("2026-11-13"))
 
 	def test_update_with_stale_modified_is_refused(self):
 		stale = self.modified()
@@ -67,7 +67,7 @@ class TestUpdateActualDates(TimeAndActionTestCase):
 			self.name, [change("TA-TEST-YARN", "2026-11-10", "late")], self.modified()
 		)
 		knit = next(row for row in result["rows"] if row["action"] == "TA-TEST-KNIT")
-		self.assertEqual(getdate(knit["rescheduled_date"]), getdate("2026-11-14"))
+		self.assertEqual(getdate(knit["rescheduled_date"]), getdate("2026-11-13"))
 		self.assertTrue(knit["can_enter"])
 		self.assertIsNone(frappe.get_doc(TIME_AND_ACTION, self.name).details[0].actual_date)
 
@@ -80,28 +80,28 @@ class TestUpdateActualDates(TimeAndActionTestCase):
 	def test_preview_reports_delivery_moving_later_in_working_days(self):
 		use_company_holidays(["2026-11-12"], "2025-01-01", "2028-12-31")
 		result = preview_actual_dates(self.name, [change("TA-TEST-YARN", "2026-11-10")], self.modified())
-		self.assertEqual(getdate(result["delivery_date_before"]), getdate("2026-11-09"))
-		self.assertEqual(getdate(result["delivery_date_after"]), getdate("2026-11-16"))
+		self.assertEqual(getdate(result["delivery_date_before"]), getdate("2026-11-08"))
+		self.assertEqual(getdate(result["delivery_date_after"]), getdate("2026-11-15"))
 		self.assertEqual(result["delivery_days_moved"], 6)
 
 	def test_running_delay_counts_working_days_late_as_negative(self):
 		use_company_holidays(["2026-11-12", "2026-11-13"], "2025-01-01", "2028-12-31")
 		update_actual_dates(self.name, [change("TA-TEST-YARN", "2026-11-10", "late")], self.modified())
 		doc = frappe.get_doc(TIME_AND_ACTION, self.name)
-		self.assertEqual(getdate(doc.details[-1].planned_start_date), getdate("2026-11-09"))
-		self.assertEqual(getdate(doc.end_date), getdate("2026-11-17"))
+		self.assertEqual(getdate(doc.details[-1].planned_start_date), getdate("2026-11-08"))
+		self.assertEqual(getdate(doc.end_date), getdate("2026-11-16"))
 		self.assertEqual(doc.delay, -6)
 		self.assertEqual(get_update_data(self.name)["delay"], -6)
 
 	def test_preview_reports_unchanged_delivery(self):
-		result = preview_actual_dates(self.name, [change("TA-TEST-TRIMS", "2026-11-05")], self.modified())
-		self.assertEqual(getdate(result["delivery_date_before"]), getdate("2026-11-09"))
-		self.assertEqual(getdate(result["delivery_date_after"]), getdate("2026-11-09"))
+		result = preview_actual_dates(self.name, [change("TA-TEST-TRIMS", "2026-11-03")], self.modified())
+		self.assertEqual(getdate(result["delivery_date_before"]), getdate("2026-11-08"))
+		self.assertEqual(getdate(result["delivery_date_after"]), getdate("2026-11-08"))
 		self.assertEqual(result["delivery_days_moved"], 0)
 
 	def test_preview_reports_delivery_pulled_in(self):
 		result = preview_actual_dates(self.name, [change("TA-TEST-YARN", "2026-11-03")], self.modified())
-		self.assertEqual(getdate(result["delivery_date_after"]), getdate("2026-11-08"))
+		self.assertEqual(getdate(result["delivery_date_after"]), getdate("2026-11-07"))
 		self.assertEqual(result["delivery_days_moved"], -1)
 
 	def test_preview_accepts_json_string_args_from_desk(self):
@@ -285,11 +285,11 @@ class TestUpdateStartDate(TimeAndActionTestCase):
 		self.assertTrue(get_update_data(self.name)["can_update_start_date"])
 		update_start_date(self.name, "2026-11-10")
 		doc = frappe.get_doc(TIME_AND_ACTION, self.name)
-		expected = dates("2026-11-12", "2026-11-13", "2026-11-16", "2026-11-17")
+		expected = dates("2026-11-12", "2026-11-13", "2026-11-15", "2026-11-16")
 		self.assertEqual(getdate(doc.start_date), getdate("2026-11-10"))
 		for field in ("date", "planned_start_date", "rescheduled_date", "rescheduled_start_date"):
 			self.assertEqual([getdate(row.get(field)) for row in doc.details], expected, field)
-		self.assertEqual(getdate(doc.end_date), getdate("2026-11-17"))
+		self.assertEqual(getdate(doc.end_date), getdate("2026-11-16"))
 		self.assertTrue(
 			frappe.db.exists("Comment", {"reference_name": self.name, "content": ["like", "%Start Date%"]})
 		)

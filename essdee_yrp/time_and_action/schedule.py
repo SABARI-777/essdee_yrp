@@ -42,10 +42,9 @@ def get_working_day_diff(from_date, to_date, holidays: HolidayCalendar) -> int:
 def build_schedule(
 	rows: list[ScheduleRow], dependencies: dict[str, list[str]], start_date, holidays: HolidayCalendar
 ) -> dict[str, date]:
-	"""Expected date per action: the previous row's effective date (or `start_date` for the first row) + lead time; a row's own `holidays` win over `holidays`.
+	"""Expected date per action: its dependencies' (else the previous row's) effective date + lead time; a row's own `holidays` win over `holidays`.
 
 	The effective date of a dated row is its actual date, so a dated row never sets its own expected date.
-	`dependencies` is validated for ordering (every dependency must appear in an earlier row) but does not alter the base date.
 	"""
 	expected, effective = {}, {}
 	previous = getdate(start_date)
@@ -65,7 +64,7 @@ def _get_base_date(action, dependencies, effective, previous):
 	missing = [name for name in depends_on if name not in effective]
 	if missing:
 		frappe.throw(_("{0} depends on {1}, which must come earlier.").format(action, ", ".join(missing)))
-	return previous
+	return max((effective[name] for name in depends_on), default=previous)
 
 
 def get_performance(diff: int) -> int:

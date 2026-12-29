@@ -32,11 +32,8 @@ export function open_update_actions(data, on_saved) {
         $rows.find("[data-edit-lead-time]").on("change", (event) => edit_lead_time(event.currentTarget.dataset.editLeadTime, event.currentTarget.value));
         dialog.fields_dict.impact_html.$wrapper.html(impact_html(state));
         const options = slots();
-        const after = options[0]?.value || "";
         dialog.set_df_property("after_action", "options", options);
-        dialog.set_value("after_action", after);
-        dialog.set_value("depends_on", default_depends_on(rows(), after));
-        dialog.set_value("required_by", default_required_by(rows(), after));
+        dialog.set_value("after_action", options[0]?.value || "");
     }
 
     function refresh(adds, removes, edits = state.edits) {
@@ -131,8 +128,8 @@ export function open_update_actions(data, on_saved) {
     };
     dialog.fields_dict.after_action.df.onchange = () => {
         const after = dialog.get_value("after_action");
-        dialog.set_value("depends_on", default_depends_on(rows(), after));
-        dialog.set_value("required_by", default_required_by(rows(), after));
+        dialog.set_value("depends_on", after ? [after] : []);
+        dialog.set_value("required_by", []);
     };
     render();
     dialog.show();
@@ -157,23 +154,6 @@ function get_fields(rows, add_row) {
 
 function depends_on_of(row) {
     return Object.keys(row?.depends_on || {});
-}
-
-function has_explicit_dependencies(rows) {
-    return (rows || []).some((row) => depends_on_of(row).length > 0);
-}
-
-function default_depends_on(rows, after) {
-    return after && has_explicit_dependencies(rows) ? [after] : [];
-}
-
-function default_required_by(rows, after) {
-    if (!after || !has_explicit_dependencies(rows)) return [];
-    const index = rows.findIndex((row) => row.action === after) + 1;
-    return rows
-        .slice(index)
-        .filter((row) => !row.actual_date && depends_on_of(row).includes(after))
-        .map((row) => row.action);
 }
 
 /** Upsert the dependency edit for `action`; drop it when it matches the saved list. */
