@@ -153,22 +153,53 @@ def _is_manager() -> bool:
 	return _has_any_role(MANAGER_ROLES)
 
 
+def _has_work_entry_perm(ptype: str = "read", doc=None) -> bool:
+	return bool(frappe.has_permission(WORK_ENTRY_DOCTYPE, ptype=ptype, doc=doc))
+
+
+def _check_work_entry_perm(ptype: str = "read", doc=None) -> None:
+	frappe.has_permission(WORK_ENTRY_DOCTYPE, ptype=ptype, doc=doc, throw=True)
+
+
+def _has_rate_perm(ptype: str = "read", doc=None) -> bool:
+	return bool(frappe.has_permission(RATE_DOCTYPE, ptype=ptype, doc=doc))
+
+
+def _check_rate_perm(ptype: str = "read", doc=None) -> None:
+	frappe.has_permission(RATE_DOCTYPE, ptype=ptype, doc=doc, throw=True)
+
+
+def _can_approve_rates() -> bool:
+	return _has_rate_perm("write") and (_is_manager() or _has_rate_perm("delete"))
+
+
+def _exclusive_department_scope() -> str:
+	"""Return 'finishing' or 'cutting' only when a non-manager holds exclusively that department role."""
+	if _is_manager():
+		return ""
+	roles = set(frappe.get_roles())
+	has_finishing = "Finishing User" in roles
+	has_cutting = "Cutting User" in roles
+	if has_finishing and not has_cutting:
+		return "finishing"
+	if has_cutting and not has_finishing:
+		return "cutting"
+	return ""
+
+
 def _check_user() -> None:
-	if not _has_any_role(USER_ROLES):
+	if not (_has_work_entry_perm("read") or _has_rate_perm("read")):
 		frappe.throw(
-			_(
-				"Only authorized Finishing, Cutting, Production Manager, Factory Manager, HR Manager, "
-				"or System Manager users can access Rate List and Work Entry."
-			),
+			_("You do not have permission to access Work Entry or Rate List."),
 			frappe.PermissionError,
 		)
 
 
-def _check_manager(action: str) -> None:
-	_check_user()
-	if not _is_manager():
+def _check_rate_approver(action: str) -> None:
+	_check_rate_perm("write")
+	if not _can_approve_rates():
 		frappe.throw(
-			_("Only an HR Manager, Factory Manager, or Production Manager can {0}.").format(action),
+			_("You do not have permission to {0}.").format(action),
 			frappe.PermissionError,
 		)
 
@@ -180,15 +211,19 @@ def _normalize_department_scope(department_scope="") -> str:
 	return scope
 
 
-def _check_scope_access(department_scope="") -> str:
-	_check_user()
+def _check_scope_access(department_scope="", doctype: str | None = None, ptype: str = "read") -> str:
+	if doctype:
+		frappe.has_permission(doctype, ptype=ptype, throw=True)
+	else:
+		_check_user()
 	scope = _normalize_department_scope(department_scope)
-	if scope == "finishing" and not _has_any_role(FINISHING_ROLES):
+	exclusive = _exclusive_department_scope()
+	if scope == "finishing" and exclusive == "cutting":
 		frappe.throw(
 			_("You do not have permission to access Finishing Work Entry or Rate List."),
 			frappe.PermissionError,
 		)
-	if scope == "cutting" and not _has_any_role(CUTTING_ROLES):
+	if scope == "cutting" and exclusive == "finishing":
 		frappe.throw(
 			_("You do not have permission to access Cutting Work Entry or Rate List."),
 			frappe.PermissionError,
@@ -197,11 +232,12 @@ def _check_scope_access(department_scope="") -> str:
 
 
 def _can_access_entry_type(entry_type: str) -> bool:
-	if _is_manager():
-		return True
+	if not _has_work_entry_perm("read"):
+		return False
+	exclusive = _exclusive_department_scope()
 	if entry_type == "Cutting":
-		return _has_any_role(CUTTING_ROLES)
-	return _has_any_role(FINISHING_ROLES)
+		return exclusive != "finishing"
+	return exclusive != "cutting"
 
 
 def _check_entry_type_access(entry_type: str, department_scope: str = "") -> None:
@@ -227,17 +263,17 @@ def _check_entry_type_access(entry_type: str, department_scope: str = "") -> Non
 def _check_operation_access(operation: str, department_scope: str = "") -> None:
 	op = str(operation or "").strip()
 	scope = _normalize_department_scope(department_scope)
-	if not _is_manager():
-		allowed_by_role: set[str] = set()
-		if _has_any_role(FINISHING_ROLES):
-			allowed_by_role.update(FINISHING_SCOPE_OPERATIONS)
-		if _has_any_role(CUTTING_ROLES):
-			allowed_by_role.update(CUTTING_SCOPE_OPERATIONS)
-		if op not in allowed_by_role:
-			frappe.throw(
-				_("You do not have permission to access operation {0}.").format(op),
-				frappe.PermissionError,
-			)
+	exclusive = _exclusive_department_scope()
+	if exclusive == "finishing" and op not in FINISHING_SCOPE_OPERATIONS:
+		frappe.throw(
+			_("You do not have permission to access operation {0}.").format(op),
+			frappe.PermissionError,
+		)
+	if exclusive == "cutting" and op not in CUTTING_SCOPE_OPERATIONS:
+		frappe.throw(
+			_("You do not have permission to access operation {0}.").format(op),
+			frappe.PermissionError,
+		)
 	if scope == "finishing" and op not in FINISHING_SCOPE_OPERATIONS:
 		frappe.throw(
 			_("Operation {0} is not allowed in Finishing Work Entry or Rate List.").format(op),
@@ -252,8 +288,8 @@ def _check_operation_access(operation: str, department_scope: str = "") -> None:
 
 def _resolve_role_profile(department_scope: str = "") -> dict:
 	scope = _normalize_department_scope(department_scope)
-	roles = set(frappe.get_roles())
-	if frappe.session.user == "Administrator" or bool(MANAGER_ROLES & roles):
+	exclusive = _exclusive_department_scope()
+	if _is_manager():
 		profile = {
 			"role_profile": "manager",
 			"role_label": "Production Manager",
@@ -262,118 +298,95 @@ def _resolve_role_profile(department_scope: str = "") -> dict:
 			"entry_types": ["Manual", "Cutting"],
 			"is_manager": True,
 		}
+	elif exclusive == "cutting":
+		profile = {
+			"role_profile": "cutting",
+			"role_label": "Cutting",
+			"allowed_operations": list(CUTTING_SCOPE_OPERATIONS),
+			"allowed_designations": list(CUTTING_DESIGNATIONS),
+			"entry_types": ["Cutting"],
+			"is_manager": False,
+		}
+	elif exclusive == "finishing":
+		profile = {
+			"role_profile": "finishing",
+			"role_label": "Ironing & Packing",
+			"allowed_operations": list(FINISHING_SCOPE_OPERATIONS),
+			"allowed_designations": list(FINISHING_DESIGNATIONS),
+			"entry_types": ["Manual"],
+			"is_manager": False,
+		}
 	else:
-		has_cutting = "Cutting User" in roles
-		has_finishing = "Finishing User" in roles
-		if has_cutting and not has_finishing:
-			profile = {
-				"role_profile": "cutting",
-				"role_label": "Cutting",
-				"allowed_operations": list(CUTTING_SCOPE_OPERATIONS),
-				"allowed_designations": list(CUTTING_DESIGNATIONS),
-				"entry_types": ["Cutting"],
-				"is_manager": False,
-			}
-		elif has_finishing and not has_cutting:
-			profile = {
-				"role_profile": "finishing",
-				"role_label": "Ironing & Packing",
-				"allowed_operations": list(FINISHING_SCOPE_OPERATIONS),
-				"allowed_designations": list(FINISHING_DESIGNATIONS),
-				"entry_types": ["Manual"],
-				"is_manager": False,
-			}
-		else:
-			profile = {
-				"role_profile": "dual",
-				"role_label": "Finishing & Cutting",
-				"allowed_operations": list(FINISHING_SCOPE_OPERATIONS) + list(CUTTING_SCOPE_OPERATIONS),
-				"allowed_designations": None,
-				"entry_types": ["Manual", "Cutting"],
-				"is_manager": False,
-			}
+		profile = {
+			"role_profile": "dual",
+			"role_label": "Finishing & Cutting",
+			"allowed_operations": list(FINISHING_SCOPE_OPERATIONS) + list(CUTTING_SCOPE_OPERATIONS),
+			"allowed_designations": None,
+			"entry_types": ["Manual", "Cutting"],
+			"is_manager": False,
+		}
 
 	if scope == "finishing":
 		profile["allowed_operations"] = list(FINISHING_SCOPE_OPERATIONS)
 		profile["entry_types"] = ["Manual"]
-		if not profile["is_manager"]:
+		if exclusive == "finishing":
 			profile["allowed_designations"] = list(FINISHING_DESIGNATIONS)
 	elif scope == "cutting":
 		profile["allowed_operations"] = list(CUTTING_SCOPE_OPERATIONS)
 		profile["entry_types"] = ["Cutting"]
-		if not profile["is_manager"]:
+		if exclusive == "cutting":
 			profile["allowed_designations"] = list(CUTTING_DESIGNATIONS)
 
 	return profile
 
 
-def get_finishing_work_entry_capability() -> dict:
-	allowed = _has_any_role(FINISHING_ROLES)
+def _work_entry_capability(label: str, scope_allowed: bool) -> dict:
+	can_read = scope_allowed and _has_work_entry_perm("read")
 	return {
-		"label": _("Finishing Work Entry"),
-		"can_read": allowed,
-		"can_create": allowed,
-		"can_write": allowed,
-		"can_submit": allowed,
+		"label": _(label),
+		"can_read": can_read,
+		"can_create": scope_allowed and _has_work_entry_perm("create"),
+		"can_write": scope_allowed and _has_work_entry_perm("write"),
+		"can_submit": scope_allowed and _has_work_entry_perm("submit"),
+		"can_cancel": scope_allowed and _has_work_entry_perm("cancel"),
+		"can_delete": scope_allowed and _has_work_entry_perm("delete"),
 	}
+
+
+def _rate_list_capability(label: str, scope_allowed: bool) -> dict:
+	can_read = scope_allowed and _has_rate_perm("read")
+	return {
+		"label": _(label),
+		"can_read": can_read,
+		"can_create": scope_allowed and _has_rate_perm("create"),
+		"can_write": scope_allowed and _has_rate_perm("write"),
+		"can_delete": scope_allowed and _has_rate_perm("delete"),
+		"can_approve": scope_allowed and _can_approve_rates(),
+	}
+
+
+def get_finishing_work_entry_capability() -> dict:
+	return _work_entry_capability("Finishing Work Entry", _exclusive_department_scope() != "cutting")
 
 
 def get_finishing_rate_list_capability() -> dict:
-	allowed = _has_any_role(FINISHING_ROLES)
-	is_mgr = allowed and _is_manager()
-	return {
-		"label": _("Rate List"),
-		"can_read": allowed,
-		"can_create": allowed,
-		"can_write": allowed,
-		"can_approve": is_mgr,
-	}
+	return _rate_list_capability("Rate List", _exclusive_department_scope() != "cutting")
 
 
 def get_cutting_work_entry_capability() -> dict:
-	allowed = _has_any_role(CUTTING_ROLES)
-	return {
-		"label": _("Cutting Work Entry"),
-		"can_read": allowed,
-		"can_create": allowed,
-		"can_write": allowed,
-		"can_submit": allowed,
-	}
+	return _work_entry_capability("Cutting Work Entry", _exclusive_department_scope() != "finishing")
 
 
 def get_cutting_rate_list_capability() -> dict:
-	allowed = _has_any_role(CUTTING_ROLES)
-	is_mgr = allowed and _is_manager()
-	return {
-		"label": _("Rate List"),
-		"can_read": allowed,
-		"can_create": allowed,
-		"can_write": allowed,
-		"can_approve": is_mgr,
-	}
+	return _rate_list_capability("Rate List", _exclusive_department_scope() != "finishing")
 
 
 def get_rate_list_capability() -> dict:
-	is_user = _has_any_role(USER_ROLES)
-	is_manager = is_user and _is_manager()
-	return {
-		"label": _("Rate List"),
-		"can_read": is_user,
-		"can_create": is_user,
-		"can_write": is_user,
-		"can_approve": is_manager,
-	}
+	return _rate_list_capability("Rate List", True)
 
 
 def get_work_entry_capability() -> dict:
-	is_user = _has_any_role(USER_ROLES)
-	return {
-		"label": _("Work Entry"),
-		"can_read": is_user,
-		"can_create": is_user,
-		"can_write": is_user,
-		"can_submit": is_user,
-	}
+	return _work_entry_capability("Work Entry", True)
 
 
 def _parse_names(names, label: str) -> list[str]:
@@ -631,10 +644,29 @@ def _build_rate_map_data(allowed_operations=None, items=None) -> tuple[list[dict
 	return best_list, by_key
 
 
+def _get_approver_roles() -> set[str]:
+	approver_roles = set(MANAGER_ROLES)
+	try:
+		meta = frappe.get_meta(RATE_DOCTYPE)
+		for perm in meta.permissions or []:
+			if cint(perm.get("write")) and cint(perm.get("delete")) and perm.get("role"):
+				approver_roles.add(perm["role"])
+		custom_perms = frappe.get_all(
+			"Custom DocPerm",
+			filters={"parent": RATE_DOCTYPE, "write": 1, "delete": 1},
+			pluck="role",
+			limit_page_length=0,
+		)
+		approver_roles.update(r for r in custom_perms if r)
+	except Exception:
+		pass
+	return approver_roles
+
+
 def _get_approver_users() -> list[dict]:
 	role_rows = frappe.get_all(
 		"Has Role",
-		filters={"parenttype": "User", "role": ["in", list(MANAGER_ROLES)]},
+		filters={"parenttype": "User", "role": ["in", sorted(_get_approver_roles())]},
 		fields=["parent"],
 		limit_page_length=0,
 	)
@@ -660,6 +692,7 @@ def get_work_entry_context(department_scope="") -> dict:
 	user = frappe.session.user
 	user_fullname = frappe.db.get_value("User", user, "full_name") or user
 	is_mgr = profile["is_manager"]
+	can_approve_rates = _can_approve_rates()
 	allowed_ops = profile["allowed_operations"]
 
 	operations = frappe.get_all(
@@ -676,7 +709,7 @@ def get_work_entry_context(department_scope="") -> dict:
 		fields=["name", "status", "approver"],
 		limit_page_length=0,
 	)
-	pending_rate_count = sum(1 for row in pending_rates if _is_waiting_on_me(row, user, is_mgr))
+	pending_rate_count = sum(1 for row in pending_rates if _is_waiting_on_me(row, user, can_approve_rates))
 
 	return {
 		"user": user,
@@ -685,9 +718,15 @@ def get_work_entry_context(department_scope="") -> dict:
 		"role_profile": profile["role_profile"],
 		"role_label": profile["role_label"],
 		"is_manager": is_mgr,
-		"can_approve_rates": is_mgr,
-		"can_cancel_entries": is_mgr,
-		"can_delete_entries": is_mgr,
+		"can_create_entries": _has_work_entry_perm("create"),
+		"can_write_entries": _has_work_entry_perm("write"),
+		"can_submit_entries": _has_work_entry_perm("submit"),
+		"can_cancel_entries": _has_work_entry_perm("cancel"),
+		"can_delete_entries": _has_work_entry_perm("delete"),
+		"can_create_rates": _has_rate_perm("create"),
+		"can_write_rates": _has_rate_perm("write"),
+		"can_approve_rates": can_approve_rates,
+		"can_delete_rates": _has_rate_perm("delete"),
 		"allowed_operations": allowed_ops,
 		"allowed_designations": profile["allowed_designations"],
 		"entry_types": profile["entry_types"],
@@ -984,7 +1023,7 @@ def get_grn_options(operation="", lot="", exclude_entry="", entry_type="Manual",
 
 @frappe.whitelist()
 def fetch_cutting_production(date="", location="") -> dict:
-	_check_scope_access("cutting")
+	_check_scope_access("cutting", WORK_ENTRY_DOCTYPE, "read")
 
 	raw_loc = str(location or "").strip()
 	if raw_loc in ("", "All", "All locations"):
@@ -1277,7 +1316,8 @@ def fetch_cutting_production(date="", location="") -> dict:
 
 @frappe.whitelist(methods=["POST"])
 def submit_cutting_batch(values, name=None) -> dict:
-	_check_scope_access("cutting")
+	_check_scope_access("cutting", WORK_ENTRY_DOCTYPE, "create")
+	_check_work_entry_perm("submit")
 	data = parse_mapping(values, _("Cutting batch values"))
 	entry_date = str(data.get("date") or "").strip()
 	if not entry_date:
@@ -1392,8 +1432,7 @@ def submit_cutting_batch(values, name=None) -> dict:
 		doc.advance = 0
 		for detail in emp_data["rows"]:
 			doc.append("details", detail)
-		doc.insert(ignore_permissions=True)
-		doc.flags.ignore_permissions = True
+		doc.insert()
 		doc.submit()
 		created_docs.append(doc)
 
@@ -1457,7 +1496,7 @@ def list_operations(department_scope="") -> list[dict]:
 
 @frappe.whitelist()
 def list_rates(status="", operation="", search="", start=0, page_length=50, department_scope="") -> dict:
-	scope = _check_scope_access(department_scope)
+	scope = _check_scope_access(department_scope, RATE_DOCTYPE, "read")
 	profile = _resolve_role_profile(scope)
 	allowed_ops = list(profile["allowed_operations"])
 	start = max(cint(start), 0)
@@ -1498,7 +1537,7 @@ def list_rates(status="", operation="", search="", start=0, page_length=50, depa
 	)
 
 	user = frappe.session.user
-	is_mgr = _is_manager()
+	is_mgr = _can_approve_rates()
 
 	by_status: dict[str, int] = {}
 	pending_waiting_on_me = 0
@@ -1555,9 +1594,9 @@ def list_rates(status="", operation="", search="", start=0, page_length=50, depa
 
 @frappe.whitelist(methods=["POST"])
 def save_rate(values, name=None, department_scope="") -> dict:
-	scope = _check_scope_access(department_scope)
+	scope = _check_scope_access(department_scope, RATE_DOCTYPE, "write" if name else "create")
 	data = parse_mapping(values, _("Rate values"))
-	is_manager = _is_manager()
+	can_approve = _can_approve_rates()
 	requested_status = str(data.get("status") or "").strip()
 
 	if requested_status and requested_status not in ("Pending", "Approved"):
@@ -1565,11 +1604,12 @@ def save_rate(values, name=None, department_scope="") -> dict:
 			_("Use the reject or expire actions to set status to {0}.").format(requested_status),
 			frappe.ValidationError,
 		)
-	if requested_status == "Approved" and not is_manager:
-		frappe.throw(_("Only an HR Manager or Factory Manager can approve rates."), frappe.PermissionError)
+	if requested_status == "Approved" and not can_approve:
+		frappe.throw(_("You do not have permission to approve rates."), frappe.PermissionError)
 
 	if name:
 		doc = frappe.get_doc(RATE_DOCTYPE, name)
+		_check_rate_perm("write", doc)
 		if doc.operation:
 			_check_operation_access(doc.operation, scope)
 		if doc.status == "Expired":
@@ -1607,7 +1647,7 @@ def save_rate(values, name=None, department_scope="") -> dict:
 		doc.uom = default_uom or DEFAULT_UOM
 
 	if is_new:
-		if is_manager:
+		if can_approve:
 			if requested_status:
 				doc.status = requested_status
 			else:
@@ -1618,29 +1658,32 @@ def save_rate(values, name=None, department_scope="") -> dict:
 		else:
 			doc.status = "Pending"
 	else:
-		if is_manager and requested_status:
+		if can_approve and requested_status:
 			doc.status = requested_status
 			if requested_status == "Approved":
 				doc.decided_by = frappe.session.user
 				doc.decided_on = now_datetime()
 				doc.rejection_reason = ""
-		elif not is_manager and doc.status == "Rejected":
+		elif not can_approve and doc.status == "Rejected":
 			doc.status = "Pending"
 			doc.rejection_reason = ""
 			doc.decided_by = None
 			doc.decided_on = None
 
 	if is_new:
-		doc.insert(ignore_permissions=True)
+		doc.insert()
 	else:
-		doc.save(ignore_permissions=True)
+		doc.save()
 	return _serialize_rate(doc)
 
 
 @frappe.whitelist(methods=["POST"])
 def approve_rate(name, rate=None) -> dict:
-	_check_manager(_("approve rates"))
+	_check_rate_approver(_("approve rates"))
 	doc = frappe.get_doc(RATE_DOCTYPE, name)
+	_check_rate_perm("write", doc)
+	if doc.operation:
+		_check_operation_access(doc.operation)
 	if doc.status == "Expired":
 		frappe.throw(
 			_("Expired rate cannot be edited. Use Duplicate to create a new rate."),
@@ -1655,14 +1698,17 @@ def approve_rate(name, rate=None) -> dict:
 	doc.decided_by = frappe.session.user
 	doc.decided_on = now_datetime()
 	doc.rejection_reason = ""
-	doc.save(ignore_permissions=True)
+	doc.save()
 	return _serialize_rate(doc)
 
 
 @frappe.whitelist(methods=["POST"])
 def reject_rate(name, reason) -> dict:
-	_check_manager(_("reject rates"))
+	_check_rate_approver(_("reject rates"))
 	doc = frappe.get_doc(RATE_DOCTYPE, name)
+	_check_rate_perm("write", doc)
+	if doc.operation:
+		_check_operation_access(doc.operation)
 	if doc.status == "Expired":
 		frappe.throw(
 			_("Expired rate cannot be edited. Use Duplicate to create a new rate."),
@@ -1675,28 +1721,32 @@ def reject_rate(name, reason) -> dict:
 	doc.rejection_reason = str(reason or "").strip()
 	doc.decided_by = frappe.session.user
 	doc.decided_on = now_datetime()
-	doc.save(ignore_permissions=True)
+	doc.save()
 	return _serialize_rate(doc)
 
 
 @frappe.whitelist(methods=["POST"])
 def expire_rate(name) -> dict:
-	_check_manager(_("expire rates"))
+	_check_rate_approver(_("expire rates"))
 	doc = frappe.get_doc(RATE_DOCTYPE, name)
+	_check_rate_perm("write", doc)
+	if doc.operation:
+		_check_operation_access(doc.operation)
 	if doc.status != "Approved":
 		frappe.throw(_("Only an Approved rate can be expired."), frappe.ValidationError)
 
 	doc.status = "Expired"
 	doc.decided_by = frappe.session.user
 	doc.decided_on = now_datetime()
-	doc.save(ignore_permissions=True)
+	doc.save()
 	return _serialize_rate(doc)
 
 
 @frappe.whitelist(methods=["POST"])
 def duplicate_rate(name, department_scope="") -> dict:
-	scope = _check_scope_access(department_scope)
+	scope = _check_scope_access(department_scope, RATE_DOCTYPE, "create")
 	doc = frappe.get_doc(RATE_DOCTYPE, name)
+	_check_rate_perm("read", doc)
 	if doc.operation:
 		_check_operation_access(doc.operation, scope)
 	return {
@@ -1705,13 +1755,13 @@ def duplicate_rate(name, department_scope="") -> dict:
 		"uom": doc.uom or DEFAULT_UOM,
 		"rate": flt(doc.rate),
 		"note": doc.note or "",
-		"status": "Approved" if _is_manager() else "Pending",
+		"status": "Approved" if _can_approve_rates() else "Pending",
 	}
 
 
 @frappe.whitelist(methods=["POST"])
 def bulk_cancel_rates(names) -> dict:
-	_check_manager(_("expire rates"))
+	_check_rate_approver(_("expire rates"))
 	rate_names = _parse_names(names, _("Rate"))
 	expired = []
 	skipped = []
@@ -1720,20 +1770,23 @@ def bulk_cancel_rates(names) -> dict:
 			skipped.append({"name": rate_name, "reason": _("Not found")})
 			continue
 		doc = frappe.get_doc(RATE_DOCTYPE, rate_name)
+		_check_rate_perm("write", doc)
+		if doc.operation:
+			_check_operation_access(doc.operation)
 		if doc.status != "Approved":
 			skipped.append({"name": rate_name, "reason": _("Only Approved rates can be expired")})
 			continue
 		doc.status = "Expired"
 		doc.decided_by = frappe.session.user
 		doc.decided_on = now_datetime()
-		doc.save(ignore_permissions=True)
+		doc.save()
 		expired.append(rate_name)
 	return {"cancelled": expired, "expired": expired, "skipped": skipped}
 
 
 @frappe.whitelist(methods=["POST"])
 def bulk_delete_rates(names) -> dict:
-	_check_manager(_("delete rates"))
+	_check_rate_perm("delete")
 	rate_names = _parse_names(names, _("Rate"))
 	deleted = []
 	skipped = []
@@ -1741,7 +1794,11 @@ def bulk_delete_rates(names) -> dict:
 		if not frappe.db.exists(RATE_DOCTYPE, rate_name):
 			skipped.append({"name": rate_name, "reason": _("Not found")})
 			continue
-		rate_status = frappe.db.get_value(RATE_DOCTYPE, rate_name, "status")
+		doc = frappe.get_doc(RATE_DOCTYPE, rate_name)
+		_check_rate_perm("delete", doc)
+		if doc.operation:
+			_check_operation_access(doc.operation)
+		rate_status = doc.status
 		has_refs = frappe.db.exists(WORK_ENTRY_DETAIL_DOCTYPE, {"rate_source": rate_name})
 		if has_refs and rate_status == "Approved":
 			skipped.append(
@@ -1760,7 +1817,7 @@ def bulk_delete_rates(names) -> dict:
 				update_modified=False,
 			)
 		try:
-			frappe.delete_doc(RATE_DOCTYPE, rate_name, ignore_permissions=True)
+			frappe.delete_doc(RATE_DOCTYPE, rate_name)
 			deleted.append(rate_name)
 		except frappe.LinkExistsError as exc:
 			skipped.append({"name": rate_name, "reason": str(exc)})
@@ -1816,7 +1873,7 @@ def list_work_entries(
 	page_length=50,
 	department_scope="",
 ) -> dict:
-	scope = _check_scope_access(department_scope)
+	scope = _check_scope_access(department_scope, WORK_ENTRY_DOCTYPE, "read")
 	profile = _resolve_role_profile(scope)
 	allowed_entry_types = list(profile["entry_types"])
 	start = max(cint(start), 0)
@@ -2005,21 +2062,23 @@ def list_work_entries(
 
 @frappe.whitelist()
 def get_work_entry(name, department_scope="") -> dict:
-	scope = _check_scope_access(department_scope)
+	scope = _check_scope_access(department_scope, WORK_ENTRY_DOCTYPE, "read")
 	doc = frappe.get_doc(WORK_ENTRY_DOCTYPE, name)
+	_check_work_entry_perm("read", doc)
 	_check_entry_type_access(doc.entry_type or "Manual", scope)
 	return _serialize_work_entry(doc)
 
 
 @frappe.whitelist()
 def get_print_entries(names, department_scope="") -> dict:
-	scope = _check_scope_access(department_scope)
+	scope = _check_scope_access(department_scope, WORK_ENTRY_DOCTYPE, "read")
 	entry_names = _parse_names(names, _("Work Entry"))
 	entries = []
 	for entry_name in entry_names:
 		if not frappe.db.exists(WORK_ENTRY_DOCTYPE, entry_name):
 			continue
 		doc = frappe.get_doc(WORK_ENTRY_DOCTYPE, entry_name)
+		_check_work_entry_perm("read", doc)
 		_check_entry_type_access(doc.entry_type or "Manual", scope)
 		entries.append(_serialize_work_entry(doc))
 	return {"entries": entries, "count": len(entries)}
@@ -2027,11 +2086,14 @@ def get_print_entries(names, department_scope="") -> dict:
 
 @frappe.whitelist(methods=["POST"])
 def save_work_entry(values, name=None, submit=0, department_scope="") -> dict:
-	scope = _check_scope_access(department_scope)
+	scope = _check_scope_access(department_scope, WORK_ENTRY_DOCTYPE, "write" if name else "create")
+	if cint(submit):
+		_check_work_entry_perm("submit")
 	data = parse_mapping(values, _("Work Entry values"))
 
 	if name:
 		doc = frappe.get_doc(WORK_ENTRY_DOCTYPE, name)
+		_check_work_entry_perm("write", doc)
 		_check_entry_type_access(doc.entry_type or "Manual", scope)
 		if cint(doc.docstatus) != 0:
 			frappe.throw(_("Only a Draft Work Entry can be edited."), frappe.ValidationError)
@@ -2109,12 +2171,12 @@ def save_work_entry(values, name=None, submit=0, department_scope="") -> dict:
 				_check_operation_access(row_op, scope)
 
 	if is_new:
-		doc.insert(ignore_permissions=True)
+		doc.insert()
 	else:
-		doc.save(ignore_permissions=True)
+		doc.save()
 
 	if cint(submit):
-		doc.flags.ignore_permissions = True
+		_check_work_entry_perm("submit", doc)
 		doc.submit()
 
 	return _serialize_work_entry(doc)
@@ -2122,35 +2184,34 @@ def save_work_entry(values, name=None, submit=0, department_scope="") -> dict:
 
 @frappe.whitelist(methods=["POST"])
 def submit_work_entry(name, department_scope="") -> dict:
-	scope = _check_scope_access(department_scope)
+	scope = _check_scope_access(department_scope, WORK_ENTRY_DOCTYPE, "submit")
 	doc = frappe.get_doc(WORK_ENTRY_DOCTYPE, name)
+	_check_work_entry_perm("submit", doc)
 	_check_entry_type_access(doc.entry_type or "Manual", scope)
 	if cint(doc.docstatus) != 0:
 		frappe.throw(_("Only a Draft Work Entry can be submitted."), frappe.ValidationError)
 	if doc.employee:
 		doc.employee = str(doc.employee).strip()
 		doc.employee_name = _resolve_employee_name(doc.employee, doc.employee_name or "")
-	doc.flags.ignore_permissions = True
 	doc.submit()
 	return _serialize_work_entry(doc)
 
 
 @frappe.whitelist(methods=["POST"])
 def cancel_work_entry(name, department_scope="") -> dict:
-	_check_manager(_("cancel work entries"))
-	scope = _normalize_department_scope(department_scope)
+	scope = _check_scope_access(department_scope, WORK_ENTRY_DOCTYPE, "cancel")
 	doc = frappe.get_doc(WORK_ENTRY_DOCTYPE, name)
+	_check_work_entry_perm("cancel", doc)
 	_check_entry_type_access(doc.entry_type or "Manual", scope)
 	if cint(doc.docstatus) != 1:
 		frappe.throw(_("Only a Submitted Work Entry can be cancelled."), frappe.ValidationError)
-	doc.flags.ignore_permissions = True
 	doc.cancel()
 	return _serialize_work_entry(doc)
 
 
 @frappe.whitelist(methods=["POST"])
 def bulk_submit_work_entries(names, department_scope="") -> dict:
-	scope = _check_scope_access(department_scope)
+	scope = _check_scope_access(department_scope, WORK_ENTRY_DOCTYPE, "submit")
 	entry_names = _parse_names(names, _("Work Entry"))
 	submitted = []
 	skipped = []
@@ -2159,12 +2220,12 @@ def bulk_submit_work_entries(names, department_scope="") -> dict:
 			skipped.append({"name": entry_name, "reason": _("Not found")})
 			continue
 		doc = frappe.get_doc(WORK_ENTRY_DOCTYPE, entry_name)
+		_check_work_entry_perm("submit", doc)
 		_check_entry_type_access(doc.entry_type or "Manual", scope)
 		if cint(doc.docstatus) != 0:
 			skipped.append({"name": entry_name, "reason": _("Only Draft work entries can be submitted")})
 			continue
 		try:
-			doc.flags.ignore_permissions = True
 			doc.submit()
 			submitted.append(entry_name)
 		except frappe.ValidationError as exc:
@@ -2173,8 +2234,8 @@ def bulk_submit_work_entries(names, department_scope="") -> dict:
 
 
 @frappe.whitelist(methods=["POST"])
-def bulk_cancel_work_entries(names) -> dict:
-	_check_manager(_("cancel work entries"))
+def bulk_cancel_work_entries(names, department_scope="") -> dict:
+	scope = _check_scope_access(department_scope, WORK_ENTRY_DOCTYPE, "cancel")
 	entry_names = _parse_names(names, _("Work Entry"))
 	cancelled = []
 	skipped = []
@@ -2183,32 +2244,35 @@ def bulk_cancel_work_entries(names) -> dict:
 			skipped.append({"name": entry_name, "reason": _("Not found")})
 			continue
 		doc = frappe.get_doc(WORK_ENTRY_DOCTYPE, entry_name)
+		_check_work_entry_perm("cancel", doc)
+		_check_entry_type_access(doc.entry_type or "Manual", scope)
 		if cint(doc.docstatus) != 1:
 			skipped.append({"name": entry_name, "reason": _("Only Submitted work entries can be cancelled")})
 			continue
-		doc.flags.ignore_permissions = True
 		doc.cancel()
 		cancelled.append(entry_name)
 	return {"cancelled": cancelled, "skipped": skipped}
 
 
 @frappe.whitelist(methods=["POST"])
-def bulk_delete_work_entries(names) -> dict:
-	_check_manager(_("delete work entries"))
+def bulk_delete_work_entries(names, department_scope="") -> dict:
+	scope = _check_scope_access(department_scope, WORK_ENTRY_DOCTYPE, "delete")
 	entry_names = _parse_names(names, _("Work Entry"))
 	deleted = []
 	skipped = []
 	for entry_name in entry_names:
-		docstatus = frappe.db.get_value(WORK_ENTRY_DOCTYPE, entry_name, "docstatus")
-		if docstatus is None:
+		if not frappe.db.exists(WORK_ENTRY_DOCTYPE, entry_name):
 			skipped.append({"name": entry_name, "reason": _("Not found")})
 			continue
-		if cint(docstatus) == 1:
+		doc = frappe.get_doc(WORK_ENTRY_DOCTYPE, entry_name)
+		_check_work_entry_perm("delete", doc)
+		_check_entry_type_access(doc.entry_type or "Manual", scope)
+		if cint(doc.docstatus) == 1:
 			skipped.append(
 				{"name": entry_name, "reason": _("Submitted work entry cannot be deleted. Cancel it first.")}
 			)
 			continue
-		frappe.delete_doc(WORK_ENTRY_DOCTYPE, entry_name, ignore_permissions=True)
+		frappe.delete_doc(WORK_ENTRY_DOCTYPE, entry_name)
 		deleted.append(entry_name)
 	return {"deleted": deleted, "skipped": skipped}
 

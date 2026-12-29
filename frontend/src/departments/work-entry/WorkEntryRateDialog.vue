@@ -470,7 +470,7 @@ const form = reactive({
 const fieldError = reactive({})
 
 const resolvedDepartmentScope = computed(() => props.departmentScope || props.context?.department_scope || "")
-const isManager = computed(() => Boolean(props.context?.is_manager || props.context?.can_approve_rates))
+const isManager = computed(() => Boolean(props.context?.can_approve_rates ?? props.context?.is_manager))
 const isCuttingContext = computed(
 	() =>
 		resolvedDepartmentScope.value === "cutting"
