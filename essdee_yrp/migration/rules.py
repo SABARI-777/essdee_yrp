@@ -261,6 +261,19 @@ RULES = {
 }
 
 
+# The old Time and Action design. Its fields and its Lot child table have no target any more.
+# They are accepted only while the source holds no data in them (see live._assert_retired_source_is_empty).
+RETIRED_TIME_AND_ACTION_FIELDS = {
+	"Action Master Detail": ("merge_action", "one_colour_process"),
+	"Lot": ("lot_time_and_action_details",),
+	"T and A Settings": ("override_previous_action_completion_date",),
+	"Time and Action": ("lot", "colour", "capacity", "major_colour"),
+	"Time and Action Detail": ("merge_action", "one_colour_process"),
+	"Work Station Action": ("colour",),
+}
+RETIRED_SOURCE_DOCTYPES = ("Lot Time and Action Detail",)
+
+
 def get_rule(source_doctype: str) -> DocTypeRule:
 	"""Return an explicit rule or the safe default identity rule."""
 
@@ -298,3 +311,17 @@ def _register_attribute_value_links():
 
 
 _register_attribute_value_links()
+
+
+def _register_retired_fields():
+	from dataclasses import replace
+
+	for source, fieldnames in RETIRED_TIME_AND_ACTION_FIELDS.items():
+		rule = RULES.get(source, DocTypeRule())
+		retired = dict.fromkeys(
+			fieldnames, "Retired Time and Action field; the source must hold no data in it"
+		)
+		RULES[source] = replace(rule, ignored_fields={**rule.ignored_fields, **retired})
+
+
+_register_retired_fields()

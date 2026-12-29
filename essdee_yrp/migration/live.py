@@ -48,7 +48,11 @@ from essdee_yrp.migration.locking import (
 	exclusive_migration_run,
 )
 from essdee_yrp.migration.planner import build_schema_analysis
-from essdee_yrp.migration.rules import DOCTYPE_RENAMES
+from essdee_yrp.migration.rules import (
+	DOCTYPE_RENAMES,
+	RETIRED_SOURCE_DOCTYPES,
+	RETIRED_TIME_AND_ACTION_FIELDS,
+)
 
 SOURCE_BRIDGE = Path(__file__).resolve().parents[2] / "scripts" / "f15_source_bridge.py"
 
@@ -312,6 +316,16 @@ class F15SourceBridge:
 		if len(lines) != 1:
 			raise MigrationError("F15 source bridge returned an invalid status payload")
 		return lines[0]
+
+	def iter_retired_usage(
+		self, fields: Mapping[str, Iterable[str]], doctypes: Iterable[str]
+	) -> Iterable[dict[str, Any]]:
+		"""Retired source fields and DocTypes that still hold data, with their row counts."""
+		scope = {
+			"fields": {doctype: list(names) for doctype, names in fields.items()},
+			"doctypes": list(doctypes),
+		}
+		yield from self._run(["retired-usage", "--scope-json", json.dumps(scope, separators=(",", ":"))])
 
 	def iter_documents(
 		self,
@@ -1169,6 +1183,7 @@ def build_live_schema_analysis(
 	settings = settings or get_migration_settings()
 	_assert_target_site(settings)
 	source = source or F15SourceBridge(settings)
+	_assert_retired_source_is_empty(source)
 	dimensions, stock_doctypes, operational_doctypes = _target_stock_contract()
 	plan, payload = build_schema_analysis(
 		source_schemas=source.schemas(),
@@ -1194,6 +1209,20 @@ def build_live_schema_analysis(
 	)
 	_validate_configured_default_contract(plan, settings, source)
 	return plan, payload
+
+
+def _assert_retired_source_is_empty(source: F15SourceBridge) -> None:
+	"""Block while the source holds data that the retired Time and Action rules would drop."""
+
+	used = [
+		f"{row['source']}: {row['rows']} rows"
+		for row in source.iter_retired_usage(RETIRED_TIME_AND_ACTION_FIELDS, RETIRED_SOURCE_DOCTYPES)
+	]
+	if used:
+		raise MigrationError(
+			"Retired Time and Action fields still hold source data; map them before migration:\n- "
+			+ "\n- ".join(used)
+		)
 
 
 def _validate_configured_default_contract(
