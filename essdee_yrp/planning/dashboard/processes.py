@@ -82,7 +82,7 @@ class LotProcesses:
 		for work_order, version, quantity in rows:
 			lot = lot_of[work_order]
 			combo = 1 if cint(version) >= 2 else self.get_packing_combo(lot)
-			parts_count = self.metrics.sets.get_parts_count(lot) if hasattr(self.metrics, "sets") else 1
+			parts_count = self.metrics.sets.get_parts_count(lot)
 			result[work_order] += flt(quantity) * flt(combo) * parts_count
 		return result
 
@@ -112,27 +112,15 @@ class LotProcesses:
 			planned, received = (flt(value) for value in self.receivables.get(order["name"], (0, 0)))
 			delivered = flt(self.deliverables.get(order["name"], (0, 0))[1])
 		else:
-			planned = (
-				self.metrics.get_planned(lot, [order])
-				if lot and hasattr(self.metrics, "get_planned")
-				else totals.get("planned", 0.0)
-			)
+			planned = self.metrics.get_planned(lot, [order]) if lot else totals.get("planned", 0.0)
 			if kind == "cutting":
 				delivered = flt(self.deliverables.get(order["name"], (0, 0))[1])
 			else:
-				delivered = (
-					self.metrics.get_delivered(lot, [order])
-					if lot and hasattr(self.metrics, "get_delivered")
-					else totals.get("delivered", 0.0)
-				)
+				delivered = self.metrics.get_delivered(lot, [order]) if lot else totals.get("delivered", 0.0)
 			if kind == "packing" and cint(order["includes_packing"]):
 				received = self.packed.get(order["name"], 0.0)
 			else:
-				received = (
-					self.metrics.get_received(lot, [order])
-					if lot and hasattr(self.metrics, "get_received")
-					else totals.get("received", 0.0)
-				)
+				received = self.metrics.get_received(lot, [order]) if lot else totals.get("received", 0.0)
 		first_dc, last_grn = (
 			self.first_dc.get(order["name"], (None,))[0],
 			self.last_grn.get(order["name"], (None,))[0],

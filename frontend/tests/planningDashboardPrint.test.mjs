@@ -11,7 +11,6 @@ import {
 	loadPrintColumnOrder,
 	loadPrintColumnPreferences,
 	mergePrintColumnOrder,
-	movePrintColumn,
 	normalizeSelectedPrintColumns,
 	printColumnStorageKey,
 	reorderPrintColumns,
@@ -486,18 +485,6 @@ test("reordering helpers move optional columns while keeping PPO, Lot and Item f
 	assert.deepEqual(reorderPrintColumns(DEFAULT_COLUMNS, "item", "cut").map((c) => c.key), defaultKeys)
 	assert.deepEqual(reorderPrintColumns(DEFAULT_COLUMNS, "delivery", "ppo").map((c) => c.key), defaultKeys)
 	assert.deepEqual(reorderPrintColumns(DEFAULT_COLUMNS, "delivery", "item").map((c) => c.key), defaultKeys)
-
-	// movePrintColumn moves optional columns by delta, clamps at ends, and ignores mandatory columns.
-	assert.deepEqual(movePrintColumn(DEFAULT_COLUMNS, "ppo", 1).map((c) => c.key), defaultKeys)
-	assert.deepEqual(movePrintColumn(DEFAULT_COLUMNS, "lot", -1).map((c) => c.key), defaultKeys)
-	assert.deepEqual(movePrintColumn(DEFAULT_COLUMNS, "item", 2).map((c) => c.key), defaultKeys)
-	assert.deepEqual(movePrintColumn(DEFAULT_COLUMNS, "product_category", -1).map((c) => c.key), defaultKeys)
-	assert.deepEqual(movePrintColumn(DEFAULT_COLUMNS, "ta_status", 1).map((c) => c.key), defaultKeys)
-
-	const stepUp = movePrintColumn(DEFAULT_COLUMNS, "status", -1)
-	assert.deepEqual(stepUp.slice(0, 5).map((c) => c.key), ["ppo", "lot", "item", "status", "product_category"])
-	const stepDown = movePrintColumn(DEFAULT_COLUMNS, "product_category", 1)
-	assert.deepEqual(stepDown.slice(0, 5).map((c) => c.key), ["ppo", "lot", "item", "status", "product_category"])
 
 	// normalizeSelectedPrintColumns and resolvePrintColumns preserve custom optional order with mandatory pinned first.
 	assert.deepEqual(

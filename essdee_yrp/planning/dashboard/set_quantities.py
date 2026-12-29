@@ -278,12 +278,6 @@ def get_order_set_parts_counts(orders, items_by_ppo, default_set_attribute=None)
 	return result
 
 
-def get_set_attributes(production_details):
-	"""{IPD: (part attribute, size attribute)} of the set-item IPDs among `production_details`."""
-	info = get_set_ipd_info(production_details)
-	return {name: (entry["part_attribute"], entry["size_attribute"]) for name, entry in info.items()}
-
-
 def get_variant_attributes(variants):
 	"""{variant: {attribute: value}}."""
 	variants = list({variant for variant in variants if variant})
@@ -460,25 +454,15 @@ class SetQuantities:
 			return cint(info["parts_count"])
 		return len(self.get_parts(lot)) or 1
 
-	def count(self, lot, rows):
-		part_attribute, size_attribute = self.attributes_by_lot[lot]
-		return count_sets(rows, self.variant_attributes, part_attribute, size_attribute, self.get_parts(lot))
-
 	def count_lot_pieces(self, lot, rows):
 		part_attribute = self.info_by_lot[lot]["part_attribute"]
 		return count_pieces(rows, self.variant_attributes, part_attribute, self.get_parts_count(lot))
-
-	def get_lot_sets(self, lot):
-		return self.count(lot, self.order_rows.get(lot, []))
 
 	def get_lot_pieces(self, lot):
 		rows = self.order_rows.get(lot, [])
 		if rows:
 			return self.count_lot_pieces(lot, rows)
 		return flt(self.lots[lot].get("total_order_quantity"))
-
-	def get_received_sets(self, lot, orders):
-		return self.count(lot, [row for order in orders for row in self.received_rows.get(order["name"], [])])
 
 	def get_received_pieces(self, lot, orders):
 		return self.count_lot_pieces(

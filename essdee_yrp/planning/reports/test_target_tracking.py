@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import date, timedelta
+from datetime import date
 from unittest import TestCase
 from unittest.mock import patch
 
@@ -89,22 +89,10 @@ class TestTargetTrackingLogic(TestCase):
 				"has_planned_target": True,
 				"reason": "",
 			},
-		}
-		specific = {
-			("2026-01-23", "Finishing", "Aishwarya"): {
-				"planned_target": 5000,
-				"has_planned_target": True,
-				"reason": "Ignored because default reason exists",
-			},
-			("2026-01-23", "Sewing Line 4", "Darling Bloomer"): {
-				"planned_target": 700,
+			("2026-01-23", "Sewing Line 4"): {
+				"planned_target": 1200,
 				"has_planned_target": True,
 				"reason": "Line down",
-			},
-			("2026-01-23", "Sewing Line 4", "Nova"): {
-				"planned_target": 500,
-				"has_planned_target": True,
-				"reason": "",
 			},
 		}
 		details = {}
@@ -129,7 +117,7 @@ class TestTargetTrackingLogic(TestCase):
 			total_qty=7084,
 		)
 
-		rows = report.build_report_rows(dates, actuals, checking, defaults, specific, style_details=details)
+		rows = report.build_report_rows(dates, actuals, checking, defaults, style_details=details)
 		self.assertEqual(len(rows), 10)
 		by_dept = {r["department"]: r for r in rows}
 
@@ -225,7 +213,7 @@ class TestTargetTrackingLogic(TestCase):
 		}
 		with (
 			patch.object(report, "require_access"),
-			patch.object(report, "_load_saved_records", return_value=(stored_defaults, {})) as load_mock,
+			patch.object(report, "_load_saved_records", return_value=stored_defaults) as load_mock,
 			patch.object(report, "_collect_all_actuals", side_effect=AssertionError("must not auto-fetch")),
 			patch.object(report, "_collect_actuals_for_spans", side_effect=AssertionError("must not auto-fetch")),
 			patch.object(report, "_persist_snapshot_rows", side_effect=AssertionError("must not auto-persist")),
@@ -251,7 +239,7 @@ class TestTargetTrackingLogic(TestCase):
 		# Single date with no stored records returns empty list without live fetching.
 		with (
 			patch.object(report, "require_access"),
-			patch.object(report, "_load_saved_records", return_value=({}, {})),
+			patch.object(report, "_load_saved_records", return_value={}),
 			patch.object(report, "_collect_all_actuals", side_effect=AssertionError("must not auto-fetch")),
 		):
 			empty_payload = report.run({"mode": "date", "date": "2026-01-23"})
@@ -727,141 +715,6 @@ class TestTargetTrackingPersistence(TestCase):
 			)
 			frappe.db.commit()
 
-	def test_sync_snapshots_handles_invalidation_pruning_and_preserves_targets_and_reasons(self):
-		details = {}
-		report._merge_style_detail(
-			details,
-			(self.TEST_DATE, "Finishing", "Hamic Polo"),
-			primary_attribute="Size",
-			primary_values=["36", "38"],
-			attribute_names=["Colour"],
-			row_attributes={"Colour": "White"},
-			values={"36": 450, "38": 500},
-			total_qty=950,
-		)
-		with patch.object(
-			report,
-			"_collect_actuals_for_spans",
-			return_value=({(self.TEST_DATE, "Finishing", "Hamic Polo"): 950.0}, {}, details),
-		):
-			report.sync_target_tracking_snapshots(self.TEST_DATE, self.TEST_DATE)
-
-		report.save_planned_targets(
-			[{"target_date": self.TEST_DATE, "department": "Finishing", "planned_target": 1000}]
-		)
-		report.save_reason(self.TEST_DATE, "Finishing", reason="Line balancing")
-
-		with patch.object(
-			report,
-			"_collect_actuals_for_spans",
-			return_value=({(self.TEST_DATE, "Finishing", "Hamic Polo"): 950.0}, {}, details),
-		):
-			summary = report.sync_target_tracking_snapshots(self.TEST_DATE, self.TEST_DATE)
-
-		self.assertEqual(summary["synced"], 10)
-		defaults, _specific = report._load_saved_records(date(2026, 2, 14), date(2026, 2, 14))
-		fin = defaults[(self.TEST_DATE, "Finishing")]
-		self.assertEqual(fin["planned_target"], 1000.0)
-		self.assertEqual(fin["reason"], "Line balancing")
-		self.assertEqual(fin["styles_list"], "Hamic Polo")
-		self.assertEqual(fin["achieved_target"], 950.0)
-		self.assertEqual(fin["diff"], -50.0)
-		self.assertEqual(fin["achieved_pct"], 95.0)
-		self.assertIsNotNone(fin["snapshot_synced_on"])
-
-		# Concurrent persist with an empty `defaults` dict (planned_target=0 in row) preserves DB planned_target=1000
-		# and recomputes diff (-20) and achieved_pct (98.0%) accurately against the DB row!
-		written = report._persist_snapshot_rows(
-			[
-				report._make_row(
-					date_str=self.TEST_DATE,
-					department="Finishing",
-					styles=["Hamic Polo"],
-					planned_target=0.0,
-					achieved_target=980.0,
-					checking_op=None,
-					reason="",
-					has_custom_target=False,
-					is_sewing=False,
-					style_details=[],
-				)
-			],
-			{},
-		)
-		self.assertEqual(written, 1)
-		defaults_updated, _ = report._load_saved_records(date(2026, 2, 14), date(2026, 2, 14))
-		self.assertEqual(defaults_updated[(self.TEST_DATE, "Finishing")]["planned_target"], 1000.0)
-		self.assertEqual(defaults_updated[(self.TEST_DATE, "Finishing")]["achieved_target"], 980.0)
-		self.assertEqual(defaults_updated[(self.TEST_DATE, "Finishing")]["diff"], -20.0)
-		self.assertEqual(defaults_updated[(self.TEST_DATE, "Finishing")]["achieved_pct"], 98.0)
-
-		# Clearing planned target & reason does NOT delete a synced snapshot record.
-		report.save_planned_targets(
-			[{"target_date": self.TEST_DATE, "department": "Finishing", "planned_target": None}]
-		)
-		report.save_reason(self.TEST_DATE, "Finishing", reason="")
-		defaults_after, _ = report._load_saved_records(date(2026, 2, 14), date(2026, 2, 14))
-		self.assertIn((self.TEST_DATE, "Finishing"), defaults_after)
-		self.assertEqual(defaults_after[(self.TEST_DATE, "Finishing")]["achieved_target"], 980.0)
-
-		# Clearing planned target & reason on a pre-deploy invalidated row (snapshot_synced_on=NULL but achieved_target>0)
-		# must ALSO preserve the row and its stored production actuals!
-		frappe.db.set_value(
-			report.DOCTYPE,
-			defaults_after[(self.TEST_DATE, "Finishing")]["name"],
-			"snapshot_synced_on",
-			None,
-			update_modified=False,
-		)
-		report.save_planned_targets(
-			[{"target_date": self.TEST_DATE, "department": "Finishing", "planned_target": 1100}]
-		)
-		report.save_planned_targets(
-			[{"target_date": self.TEST_DATE, "department": "Finishing", "planned_target": None}]
-		)
-		defaults_invalidated, _ = report._load_saved_records(date(2026, 2, 14), date(2026, 2, 14))
-		self.assertIn((self.TEST_DATE, "Finishing"), defaults_invalidated)
-		self.assertEqual(defaults_invalidated[(self.TEST_DATE, "Finishing")]["achieved_target"], 980.0)
-
-		# Pruning deletes old pure-snapshot rows (> 90 days) but preserves old rows that have planned targets.
-		with patch.object(report, "_collect_actuals_for_spans", return_value=({}, {}, {})):
-			report.sync_target_tracking_snapshots(self.OLD_DATE, self.OLD_DATE)
-		report.save_planned_targets(
-			[{"target_date": self.OLD_DATE, "department": "Auto Cutting", "planned_target": 500}]
-		)
-		with patch.object(report, "_collect_actuals_for_spans", return_value=({}, {}, {})):
-			pruned = report.sync_target_tracking_snapshots(
-				self.TEST_DATE, self.TEST_DATE, prune_older_than_days=90
-			)
-		self.assertGreaterEqual(pruned["pruned"], 9)
-		old_defaults, _ = report._load_saved_records(date(2025, 1, 10), date(2025, 1, 10))
-		self.assertIn((self.OLD_DATE, "Auto Cutting"), old_defaults)
-		self.assertNotIn((self.OLD_DATE, "Packing"), old_defaults)
-
-		# Backdated source doc event invalidates snapshot_synced_on for a date inside the 90-day window.
-		recent_date = str(date.fromisoformat(str(frappe.utils.today())) - timedelta(days=5))
-		fake_doc = frappe._dict(doctype="SD YRP Cutting LaySheet", bundle_generated_date=recent_date)
-		report.invalidate_target_tracking_snapshot(fake_doc)
-		synced_left = frappe.db.count(
-			report.DOCTYPE, {"target_date": recent_date, "snapshot_synced_on": ["is", "set"]}
-		)
-		self.assertEqual(synced_left, 0)
-
-		# Cutting Plan cutting_location change invalidates its linked LaySheets' dates.
-		plan_doc = frappe._dict(
-			doctype="SD YRP Cutting Plan",
-			name="CP-TEST-LOC",
-			cutting_location="Machine Cutting",
-			is_manual_entry=0,
-			get_doc_before_save=lambda: frappe._dict(cutting_location="Manual Cutting", is_manual_entry=0),
-		)
-		with (
-			patch.object(report.frappe, "get_all", return_value=[recent_date]),
-			patch.object(report, "_expire_range_report_jobs") as expire_mock,
-		):
-			report.invalidate_target_tracking_snapshot(plan_doc)
-		expire_mock.assert_called_once()
-
 	def test_db_unique_constraint_and_concurrent_insert_recovery(self):
 		# First row inserted normally.
 		first = frappe.get_doc(
@@ -959,32 +812,3 @@ class TestTargetTrackingPersistence(TestCase):
 		with self.assertRaises(frappe.ValidationError):
 			existing_doc.save()
 		frappe.clear_last_message()
-
-		# Legacy per-style rows cannot be edited directly, but _cleanup_legacy_style_records can clear them when delete is disallowed.
-		legacy = frappe.get_doc(
-			{
-				"doctype": report.DOCTYPE,
-				"target_date": self.TEST_DATE,
-				"department": "Packing",
-				"style": "Legacy Style",
-				"planned_target": 500,
-				"has_planned_target": 1,
-				"reason": "Legacy reason",
-			}
-		)
-		legacy.db_insert()
-		legacy_reloaded = frappe.get_doc(report.DOCTYPE, legacy.name)
-		legacy_reloaded.planned_target = 600
-		with self.assertRaises(frappe.ValidationError):
-			legacy_reloaded.save()
-		frappe.clear_last_message()
-
-		with patch.object(report.frappe, "has_permission", return_value=False):
-			preserved = report._cleanup_legacy_style_records(
-				self.TEST_DATE, "Packing", clear_planned=True, clear_reason=False
-			)
-		self.assertEqual(preserved, "Legacy reason")
-		cleared = frappe.db.get_value(report.DOCTYPE, legacy.name, ["planned_target", "has_planned_target", "reason"], as_dict=True)
-		self.assertEqual(cleared.planned_target, 0)
-		self.assertEqual(cleared.has_planned_target, 0)
-		self.assertEqual(cleared.reason, "")

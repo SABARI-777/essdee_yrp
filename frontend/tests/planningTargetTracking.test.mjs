@@ -9,8 +9,6 @@ import {
 	achievedPctTone,
 	applyDayTargetsToAllDates,
 	applySavedTargetsToRows,
-	arePlannedDatesFuture,
-	computeReportMetrics,
 	computeTargetTrackingTotals,
 	defaultPlannedFilters,
 	defaultReportFilters,
@@ -18,9 +16,7 @@ import {
 	formatReportSubtitle,
 	formatTargetDate,
 	groupPlannedRowsByDate,
-	hasAnyFuturePlannedDate,
 	hasStyleBreakdown,
-	isDefaultReportRange,
 	isFutureIsoDate,
 	isPartialDateRange,
 	mergeGeneratedPlannedRows,
@@ -29,7 +25,6 @@ import {
 	rowKey,
 	rowStylesList,
 	sameReportRequest,
-	shiftIsoDate,
 	validateTargetTrackingFilters,
 } from "../src/departments/planning/reports/targetTracking.js"
 
@@ -55,10 +50,7 @@ test("default filters use all stored records for Report and Today for Planned Ta
 	const rep = defaultReportFilters()
 	assert.equal(rep.mode, "date")
 	assert.equal(rep.date, "")
-	assert.equal(isDefaultReportRange(rep), true)
 	assert.equal(validateTargetTrackingFilters(rep, { allowDefault: true }), "")
-	assert.equal(isDefaultReportRange({ mode: "range", from_date: "", to_date: "" }), true)
-	assert.equal(isDefaultReportRange({ mode: "date", date: "2026-12-26" }), false)
 	assert.equal(isPartialDateRange({ mode: "range", from_date: "2026-12-20", to_date: "" }), true)
 	assert.equal(isPartialDateRange({ mode: "range", from_date: "", to_date: "2026-12-20" }), true)
 	assert.equal(isPartialDateRange({ mode: "range", from_date: "2026-12-20", to_date: "2026-12-26" }), false)
@@ -71,7 +63,6 @@ test("default filters use all stored records for Report and Today for Planned Ta
 	assert.equal(planned.mode, "date")
 	assert.equal(planned.date, "2026-12-26")
 	assert.equal(validateTargetTrackingFilters(planned), "")
-	assert.equal(shiftIsoDate("2026-03-01", -1), "2026-02-28")
 })
 
 test("formatReportSubtitle reflects all stored records span without 90-day assumption", () => {
@@ -190,34 +181,15 @@ test("TargetTrackingReport.vue exposes Generate button without Load Dates, uses 
 	assert.deepEqual(headers, ["Department", "Style", "Planned Target"])
 })
 
-test("future date detection, planned day status badges, and report KPI metrics work accurately", () => {
+test("future date detection and planned day status badges work accurately", () => {
 	assert.equal(isFutureIsoDate("2026-12-30", "2026-12-29"), true)
 	assert.equal(isFutureIsoDate("2026-12-29", "2026-12-29"), false)
 	assert.equal(isFutureIsoDate("2026-12-28", "2026-12-29"), false)
-
-	assert.equal(arePlannedDatesFuture({ mode: "date", date: "2026-12-30" }, "2026-12-29"), true)
-	assert.equal(arePlannedDatesFuture({ mode: "date", date: "2026-12-29" }, "2026-12-29"), false)
-	assert.equal(arePlannedDatesFuture({ mode: "range", from_date: "2026-12-30", to_date: "2026-12-31" }, "2026-12-29"), true)
-	assert.equal(arePlannedDatesFuture({ mode: "range", from_date: "2026-12-29", to_date: "2026-12-31" }, "2026-12-29"), false)
-	assert.equal(hasAnyFuturePlannedDate({ mode: "range", from_date: "2026-12-29", to_date: "2026-12-31" }, "2026-12-29"), true)
 
 	assert.equal(plannedDayStatus("2026-12-30", [{ is_generated: false, planned_target: "" }], "2026-12-29").key, "future")
 	assert.equal(plannedDayStatus("2026-12-29", [{ is_generated: true, planned_target: "" }], "2026-12-29").key, "generated")
 	assert.equal(plannedDayStatus("2026-12-29", [{ is_generated: false, planned_target: 1000 }], "2026-12-29").key, "planned")
 	assert.equal(plannedDayStatus("2026-12-29", [{ is_generated: false, planned_target: "" }], "2026-12-29").key, "unconfigured")
-
-	const metrics = computeReportMetrics([
-		{ date: "2026-12-29", department: "Auto Cutting", planned_target: 1000, has_custom_target: true, achieved_target: 950, checking_op: null },
-		{ date: "2026-12-29", department: "Sewing Line 1", planned_target: 500, has_custom_target: true, achieved_target: 450, checking_op: 400 },
-		{ date: "2026-12-28", department: "Packing", planned_target: 0, has_custom_target: false, achieved_target: 100, checking_op: null },
-	])
-	assert.equal(metrics.datesCount, 2)
-	assert.equal(metrics.configuredCount, 2)
-	assert.equal(metrics.totalRows, 3)
-	assert.equal(metrics.totals.planned_target, 1500)
-	assert.equal(metrics.totals.achieved_target, 1500)
-	assert.equal(metrics.totals.checking_op, 400)
-	assert.equal(metrics.totals.achieved_pct, 100)
 })
 
 test("filter validation enforces single date and at most 30 days for custom date range", () => {

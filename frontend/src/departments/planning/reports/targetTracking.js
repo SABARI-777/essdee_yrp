@@ -31,16 +31,6 @@ function parseIsoDateUtc(iso) {
 	return date
 }
 
-export function shiftIsoDate(iso, deltaDays = 0) {
-	const parsed = parseIsoDateUtc(iso)
-	if (!parsed) return String(iso || "")
-	parsed.setUTCDate(parsed.getUTCDate() + Number(deltaDays || 0))
-	const year = String(parsed.getUTCFullYear()).padStart(4, "0")
-	const month = String(parsed.getUTCMonth() + 1).padStart(2, "0")
-	const day = String(parsed.getUTCDate()).padStart(2, "0")
-	return `${year}-${month}-${day}`
-}
-
 export function defaultReportFilters() {
 	return {
 		mode: "date",
@@ -64,12 +54,6 @@ export function rangeDayCount(fromDate, toDate) {
 	const end = parseIsoDateUtc(toDate)
 	if (!start || !end) return 0
 	return Math.floor((end.getTime() - start.getTime()) / 86_400_000) + 1
-}
-
-export function isDefaultReportRange(filters = {}) {
-	const mode = String(filters.mode || "date").trim().toLowerCase()
-	if (mode === "date") return !String(filters.date || "").trim()
-	return !String(filters.from_date || "").trim() && !String(filters.to_date || "").trim()
 }
 
 export function isPartialDateRange(filters = {}) {
@@ -169,7 +153,7 @@ function round(value, digits) {
 	return Math.round((Number(value || 0) + Number.EPSILON) * factor) / factor
 }
 
-export function recomputeRowMetrics(row) {
+function recomputeRowMetrics(row) {
 	const planned = round(row.planned_target, 2)
 	const achieved = round(row.achieved_target, 2)
 	const diff = round(achieved - planned, 2)
@@ -268,22 +252,6 @@ export function isFutureIsoDate(iso, today) {
 	return target.getTime() > ref.getTime()
 }
 
-export function arePlannedDatesFuture(filters = {}, today = "") {
-	const mode = String(filters.mode || "date").trim().toLowerCase()
-	if (mode === "date") {
-		return isFutureIsoDate(filters.date, today)
-	}
-	return isFutureIsoDate(filters.from_date, today) && isFutureIsoDate(filters.to_date, today)
-}
-
-export function hasAnyFuturePlannedDate(filters = {}, today = "") {
-	const mode = String(filters.mode || "date").trim().toLowerCase()
-	if (mode === "date") {
-		return isFutureIsoDate(filters.date, today)
-	}
-	return isFutureIsoDate(filters.to_date, today)
-}
-
 export function plannedDayStatus(date, rows = [], today = "") {
 	if (isFutureIsoDate(date, today)) {
 		return { key: "future", label: "Future date", icon: "pi-clock", tone: "warn" }
@@ -298,23 +266,6 @@ export function plannedDayStatus(date, rows = [], today = "") {
 		return { key: "planned", label: "Planned only", icon: "pi-sliders-h", tone: "info" }
 	}
 	return { key: "unconfigured", label: "Not generated", icon: "pi-minus-circle", tone: "muted" }
-}
-
-export function computeReportMetrics(rows = []) {
-	const uniqueDates = new Set()
-	let configuredCount = 0
-	for (const row of rows || []) {
-		if (row?.date) uniqueDates.add(String(row.date))
-		if (row?.has_custom_target || Number(row?.planned_target || 0) > 0) {
-			configuredCount += 1
-		}
-	}
-	return {
-		datesCount: uniqueDates.size,
-		configuredCount,
-		totalRows: (rows || []).length,
-		totals: computeTargetTrackingTotals(rows),
-	}
 }
 
 export function mergeGeneratedPlannedRows(existingRows = [], generatedRows = [], { makeUid = null } = {}) {

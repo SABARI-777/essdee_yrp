@@ -3,9 +3,9 @@ import { formatDisplayDate } from "../../../utils/dateFormat.js"
 import { formatQuantity, plural } from "./dashboardFormat.js"
 import { LOTS_CLOSED, isPpoOnlyRow, visibleProcessUom } from "./dashboardRows.js"
 
-export const MANDATORY_PRINT_COLUMN_ORDER = ["ppo", "lot", "item"]
-export const MANDATORY_PRINT_COLUMNS = new Set(MANDATORY_PRINT_COLUMN_ORDER)
-export const PRINT_COLUMNS_STORAGE_PREFIX = "essdee-planning-dashboard-print-columns:"
+const MANDATORY_PRINT_COLUMN_ORDER = ["ppo", "lot", "item"]
+const MANDATORY_PRINT_COLUMNS = new Set(MANDATORY_PRINT_COLUMN_ORDER)
+const PRINT_COLUMNS_STORAGE_PREFIX = "essdee-planning-dashboard-print-columns:"
 
 const NUMERIC_PRINT_COLUMNS = new Set([
 	"ppo_qty",
@@ -389,26 +389,6 @@ export function reorderPrintColumns(columns, fromKey, toKey) {
 }
 
 /**
- * Moves one optional column (`key`) by `delta` steps (`-1` up/earlier, `+1` down/later).
- * Mandatory columns (`ppo`, `lot`, `item`) cannot be moved and always stay pinned first.
- */
-export function movePrintColumn(columns, key, delta) {
-	const mandatory = mandatoryColumnsInOrder(columns)
-	const optional = (columns || []).filter((column) => column?.key && !isMandatoryPrintColumn(column.key))
-	if (!key || isMandatoryPrintColumn(key) || !Number.isFinite(delta) || delta === 0) {
-		return [...mandatory, ...optional]
-	}
-	const fromIndex = optional.findIndex((column) => column.key === key)
-	if (fromIndex === -1) return [...mandatory, ...optional]
-	const toIndex = Math.max(0, Math.min(optional.length - 1, fromIndex + Math.trunc(delta)))
-	if (toIndex === fromIndex) return [...mandatory, ...optional]
-	const nextOptional = [...optional]
-	const [moved] = nextOptional.splice(fromIndex, 1)
-	nextOptional.splice(toIndex, 0, moved)
-	return [...mandatory, ...nextOptional]
-}
-
-/**
  * Merges the current view's column selections and optional column order into `userId`'s saved
  * preferences so choices and order for columns hidden under other status filters are preserved.
  */
@@ -558,7 +538,7 @@ export function resolvePrintColumns(columns, selectedKeys) {
 }
 
 /** Summarizes active dashboard filters as `{ label, value }` pairs for the printed header. */
-export function formatPrintFilterEntries(filters = {}) {
+function formatPrintFilterEntries(filters = {}) {
 	const entries = []
 	for (const [kind, label] of Object.entries(FILTER_LABELS)) {
 		const values = filters?.[kind]

@@ -27,13 +27,7 @@ class SDYRPTargetTracking(Document):
 		self.reason = cstr(self.reason).strip()
 		self.styles_list = cstr(self.styles_list).strip()
 		if self.style:
-			is_legacy_cleanup = (
-				not self.is_new()
-				and bool(getattr(self.flags, "allow_legacy_style_cleanup", False))
-				and not self.has_value_changed("style")
-			)
-			if not is_legacy_cleanup:
-				frappe.throw(_("Planned Target must be entered for the whole department, not per style."))
+			frappe.throw(_("Planned Target must be entered for the whole department, not per style."))
 		if self.department not in TARGET_TRACKING_DEPARTMENTS:
 			frappe.throw(_("Invalid Target Tracking department: {0}").format(self.department))
 		if flt(self.planned_target) < 0:
@@ -63,10 +57,9 @@ class SDYRPTargetTracking(Document):
 		)
 		if existing:
 			frappe.throw(
-				_("Target Tracking entry already exists for {0} · {1}{2}.").format(
+				_("Target Tracking entry already exists for {0} · {1}.").format(
 					self.target_date,
 					self.department,
-					f" · {self.style}" if self.style else "",
 				)
 			)
 
