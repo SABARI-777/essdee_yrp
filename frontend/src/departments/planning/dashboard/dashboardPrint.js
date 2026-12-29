@@ -687,6 +687,7 @@ export function formatPrintCell(row, key, { ppos = {}, tableMode = "default", is
 			const left = row.ppo_qty != null ? formatQuantity(row.ppo_qty) : "—"
 			return {
 				lines: [`${left} / ${formatQuantity(row.qty)}`],
+				sub: "Pcs",
 				isNowrap: true,
 				isNumber: true,
 			}
@@ -709,7 +710,7 @@ export function formatPrintCell(row, key, { ppos = {}, tableMode = "default", is
 			if (row.process_delivered == null) return { lines: ["—"], isMuted: true, isNumber: true }
 			return {
 				lines: [formatQuantity(row.process_delivered, row.process_delivered_uom === "Kg")],
-				sub: row.process_delivered ? visibleProcessUom(row.process_delivered_uom) : "",
+				sub: visibleProcessUom(row.process_delivered_uom),
 				isNowrap: true,
 				isNumber: true,
 			}
@@ -717,26 +718,26 @@ export function formatPrintCell(row, key, { ppos = {}, tableMode = "default", is
 			if (row.process_received == null) return { lines: ["—"], isMuted: true, isNumber: true }
 			return {
 				lines: [formatQuantity(row.process_received, row.process_received_uom === "Kg")],
-				sub: row.process_received ? visibleProcessUom(row.process_received_uom) : "",
+				sub: visibleProcessUom(row.process_received_uom),
 				isNowrap: true,
 				isNumber: true,
 			}
 		case "cut":
-			return unlinkedNoQty ? { lines: ["—"], isMuted: true, isNumber: true } : { lines: [formatQuantity(row.cut)], isNowrap: true, isNumber: true }
+			return unlinkedNoQty ? { lines: ["—"], isMuted: true, isNumber: true } : { lines: [formatQuantity(row.cut)], sub: "Pcs", isNowrap: true, isNumber: true }
 		case "stitch":
-			return unlinkedNoQty ? { lines: ["—"], isMuted: true, isNumber: true } : { lines: [formatQuantity(row.stitch)], isNowrap: true, isNumber: true }
+			return unlinkedNoQty ? { lines: ["—"], isMuted: true, isNumber: true } : { lines: [formatQuantity(row.stitch)], sub: "Pcs", isNowrap: true, isNumber: true }
 		case "dispatch":
 			return unlinkedNoQty
 				? { lines: ["—"], isMuted: true, isNumber: true }
 				: {
 					lines: [`${formatQuantity(row.packed)} / ${formatQuantity(row.dispatch)}`],
-					sub: row.to_alternative ? `+${formatQuantity(row.to_alternative)} to alternative` : "",
+					sub: row.to_alternative ? `Pcs · +${formatQuantity(row.to_alternative)} to alternative` : "Pcs",
 					isNowrap: true,
 					isNumber: true,
 				}
 		case "balance":
 			if (unlinkedNoQty || row.balance == null) return { lines: ["—"], isMuted: true, isNumber: true }
-			return { lines: [formatQuantity(row.balance)], isNegative: row.balance < 0, isNowrap: true, isNumber: true }
+			return { lines: [formatQuantity(row.balance)], sub: "Pcs", isNegative: row.balance < 0, isNowrap: true, isNumber: true }
 		case "cutting_start_date":
 			return row.cutting_start_date ? { lines: [formatDisplayDate(row.cutting_start_date)], isNowrap: true } : { lines: ["—"], isMuted: true }
 		case "cutting_end_date":
@@ -782,27 +783,27 @@ function formatTotalCell(rows, key, { ppos = {}, tableMode = "default" } = {}) {
 			if (!hasPpoQty && !lotRows.length) return { lines: ["—"], isMuted: true, isNumber: true }
 			const ppoTotal = hasPpoQty ? formatQuantity(sumField(rows, ppoValue)) : "—"
 			const lotTotal = lotRows.length ? formatQuantity(sumField(lotRows, (row) => row.qty)) : "—"
-			return { lines: [`${ppoTotal} / ${lotTotal}`], isNowrap: true, isNumber: true }
+			return { lines: [`${ppoTotal} / ${lotTotal}`], sub: "Pcs", isNowrap: true, isNumber: true }
 		}
 		case "process_delivered": {
 			const uom = uniqueProcessUom(rows, "process_delivered", "process_delivered_uom")
 			if (uom === null) return { lines: ["—"], isMuted: true, isNumber: true }
 			const total = sumField(rows, (row) => row.process_delivered)
-			return { lines: [formatQuantity(total, uom === "Kg")], sub: total ? visibleProcessUom(uom) : "", isNowrap: true, isNumber: true }
+			return { lines: [formatQuantity(total, uom === "Kg")], sub: visibleProcessUom(uom), isNowrap: true, isNumber: true }
 		}
 		case "process_received": {
 			const uom = uniqueProcessUom(rows, "process_received", "process_received_uom")
 			if (uom === null) return { lines: ["—"], isMuted: true, isNumber: true }
 			const total = sumField(rows, (row) => row.process_received)
-			return { lines: [formatQuantity(total, uom === "Kg")], sub: total ? visibleProcessUom(uom) : "", isNowrap: true, isNumber: true }
+			return { lines: [formatQuantity(total, uom === "Kg")], sub: visibleProcessUom(uom), isNowrap: true, isNumber: true }
 		}
 		case "cut":
 			return lotRows.length
-				? { lines: [formatQuantity(sumField(lotRows, (row) => row.cut))], isNowrap: true, isNumber: true }
+				? { lines: [formatQuantity(sumField(lotRows, (row) => row.cut))], sub: "Pcs", isNowrap: true, isNumber: true }
 				: { lines: ["—"], isMuted: true, isNumber: true }
 		case "stitch":
 			return lotRows.length
-				? { lines: [formatQuantity(sumField(lotRows, (row) => row.stitch))], isNowrap: true, isNumber: true }
+				? { lines: [formatQuantity(sumField(lotRows, (row) => row.stitch))], sub: "Pcs", isNowrap: true, isNumber: true }
 				: { lines: ["—"], isMuted: true, isNumber: true }
 		case "dispatch": {
 			if (!lotRows.length) return { lines: ["—"], isMuted: true, isNumber: true }
@@ -811,7 +812,7 @@ function formatTotalCell(rows, key, { ppos = {}, tableMode = "default" } = {}) {
 			const alt = sumField(lotRows, (row) => row.to_alternative)
 			return {
 				lines: [`${formatQuantity(packed)} / ${formatQuantity(dispatched)}`],
-				sub: alt ? `+${formatQuantity(alt)} to alternative` : "",
+				sub: alt ? `Pcs · +${formatQuantity(alt)} to alternative` : "Pcs",
 				isNowrap: true,
 				isNumber: true,
 			}
@@ -820,7 +821,7 @@ function formatTotalCell(rows, key, { ppos = {}, tableMode = "default" } = {}) {
 			const withBalance = lotRows.filter((row) => row.balance != null)
 			if (!withBalance.length) return { lines: ["—"], isMuted: true, isNumber: true }
 			const total = sumField(withBalance, (row) => row.balance)
-			return { lines: [formatQuantity(total)], isNegative: total < 0, isNowrap: true, isNumber: true }
+			return { lines: [formatQuantity(total)], sub: "Pcs", isNegative: total < 0, isNowrap: true, isNumber: true }
 		}
 		default:
 			return { lines: [""] }

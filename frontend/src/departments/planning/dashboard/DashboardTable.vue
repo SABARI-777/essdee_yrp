@@ -71,7 +71,7 @@
 						<td v-else class="pd-number" data-col="ppo_qty">
 							<template v-if="row.ppo_qty != null">{{ formatQuantity(row.ppo_qty) }}</template>
 							<span v-else class="pd-muted">—</span>
-							/ {{ formatQuantity(row.qty) }}
+							/ {{ formatQuantity(row.qty) }}<small class="pd-sub">Pcs</small>
 						</td>
 						<td class="pd-date" data-col="delivery">
 							<template v-if="row.delivery">{{ formatDisplayDate(row.delivery) }}</template>
@@ -98,17 +98,17 @@
 						</template>
 						<template v-else-if="isStageView">
 							<td v-if="showProcessTotals" class="pd-number" data-col="process_delivered">
-								<template v-if="row.process_delivered != null">{{ formatQuantity(row.process_delivered, row.process_delivered_uom === "Kg") }}<small v-if="row.process_delivered && visibleProcessUom(row.process_delivered_uom)" class="pd-sub">{{ visibleProcessUom(row.process_delivered_uom) }}</small></template>
+								<template v-if="row.process_delivered != null">{{ formatQuantity(row.process_delivered, row.process_delivered_uom === "Kg") }}<small v-if="visibleProcessUom(row.process_delivered_uom)" class="pd-sub">{{ visibleProcessUom(row.process_delivered_uom) }}</small></template>
 								<span v-else class="pd-muted" title="Mixed units across grouped lots">—</span>
 							</td>
 							<td v-if="showProcessTotals" class="pd-number" data-col="process_received">
-								<template v-if="row.process_received != null">{{ formatQuantity(row.process_received, row.process_received_uom === "Kg") }}<small v-if="row.process_received && visibleProcessUom(row.process_received_uom)" class="pd-sub">{{ visibleProcessUom(row.process_received_uom) }}</small></template>
+								<template v-if="row.process_received != null">{{ formatQuantity(row.process_received, row.process_received_uom === "Kg") }}<small v-if="visibleProcessUom(row.process_received_uom)" class="pd-sub">{{ visibleProcessUom(row.process_received_uom) }}</small></template>
 								<span v-else class="pd-muted" title="Mixed units across grouped lots">—</span>
 							</td>
-							<td v-if="showCut" class="pd-number" data-col="cut">{{ formatQuantity(row.cut) }}</td>
-							<td v-if="showStitch" class="pd-number" data-col="stitch">{{ formatQuantity(row.stitch) }}</td>
-							<td v-if="showPacked" class="pd-number" data-col="dispatch">{{ formatQuantity(row.packed) }} / {{ formatQuantity(row.dispatch) }}<small v-if="row.to_alternative" class="pd-sub" data-to-alternative>+{{ formatQuantity(row.to_alternative) }} to alternative</small></td>
-							<td v-if="showBalance" class="pd-number" :class="{ 'is-negative': row.balance < 0 }" data-col="balance">{{ row.balance == null ? "—" : formatQuantity(row.balance) }}</td>
+							<td v-if="showCut" class="pd-number" data-col="cut">{{ formatQuantity(row.cut) }}<small class="pd-sub">Pcs</small></td>
+							<td v-if="showStitch" class="pd-number" data-col="stitch">{{ formatQuantity(row.stitch) }}<small class="pd-sub">Pcs</small></td>
+							<td v-if="showPacked" class="pd-number" data-col="dispatch">{{ formatQuantity(row.packed) }} / {{ formatQuantity(row.dispatch) }}<small class="pd-sub">Pcs</small><small v-if="row.to_alternative" class="pd-sub" data-to-alternative>+{{ formatQuantity(row.to_alternative) }} to alternative</small></td>
+							<td v-if="showBalance" class="pd-number" :class="{ 'is-negative': row.balance < 0 }" data-col="balance"><template v-if="row.balance != null">{{ formatQuantity(row.balance) }}<small class="pd-sub">Pcs</small></template><span v-else class="pd-muted">—</span></td>
 							<td v-if="showCuttingDates" class="pd-date" data-col="cutting_start_date">
 								<template v-if="row.cutting_start_date">{{ formatDisplayDate(row.cutting_start_date) }}</template>
 								<span v-else class="pd-muted">—</span>
@@ -136,17 +136,17 @@
 						</template>
 						<template v-else>
 							<td v-if="showProcessTotals" class="pd-number" data-col="process_delivered">
-								<template v-if="row.process_delivered != null">{{ formatQuantity(row.process_delivered, row.process_delivered_uom === "Kg") }}<small v-if="row.process_delivered && visibleProcessUom(row.process_delivered_uom)" class="pd-sub">{{ visibleProcessUom(row.process_delivered_uom) }}</small></template>
+								<template v-if="row.process_delivered != null">{{ formatQuantity(row.process_delivered, row.process_delivered_uom === "Kg") }}<small v-if="visibleProcessUom(row.process_delivered_uom)" class="pd-sub">{{ visibleProcessUom(row.process_delivered_uom) }}</small></template>
 								<span v-else class="pd-muted" title="Mixed units across grouped lots">—</span>
 							</td>
 							<td v-if="showProcessTotals" class="pd-number" data-col="process_received">
-								<template v-if="row.process_received != null">{{ formatQuantity(row.process_received, row.process_received_uom === "Kg") }}<small v-if="row.process_received && visibleProcessUom(row.process_received_uom)" class="pd-sub">{{ visibleProcessUom(row.process_received_uom) }}</small></template>
+								<template v-if="row.process_received != null">{{ formatQuantity(row.process_received, row.process_received_uom === "Kg") }}<small v-if="visibleProcessUom(row.process_received_uom)" class="pd-sub">{{ visibleProcessUom(row.process_received_uom) }}</small></template>
 								<span v-else class="pd-muted" title="Mixed units across grouped lots">—</span>
 							</td>
-							<td class="pd-number" data-col="cut">{{ formatQuantity(row.cut) }}</td>
-							<td class="pd-number" data-col="stitch">{{ formatQuantity(row.stitch) }}</td>
-							<td class="pd-number" data-col="dispatch">{{ formatQuantity(row.packed) }} / {{ formatQuantity(row.dispatch) }}<small v-if="row.to_alternative" class="pd-sub" data-to-alternative>+{{ formatQuantity(row.to_alternative) }} to alternative</small></td>
-							<td v-if="showBalance" class="pd-number" :class="{ 'is-negative': row.balance < 0 }" data-col="balance">{{ row.balance == null ? "—" : formatQuantity(row.balance) }}</td>
+							<td class="pd-number" data-col="cut">{{ formatQuantity(row.cut) }}<small class="pd-sub">Pcs</small></td>
+							<td class="pd-number" data-col="stitch">{{ formatQuantity(row.stitch) }}<small class="pd-sub">Pcs</small></td>
+							<td class="pd-number" data-col="dispatch">{{ formatQuantity(row.packed) }} / {{ formatQuantity(row.dispatch) }}<small class="pd-sub">Pcs</small><small v-if="row.to_alternative" class="pd-sub" data-to-alternative>+{{ formatQuantity(row.to_alternative) }} to alternative</small></td>
+							<td v-if="showBalance" class="pd-number" :class="{ 'is-negative': row.balance < 0 }" data-col="balance"><template v-if="row.balance != null">{{ formatQuantity(row.balance) }}<small class="pd-sub">Pcs</small></template><span v-else class="pd-muted">—</span></td>
 						</template>
 						<td data-col="ta_status" :title="taTitle(row)">
 							<span v-if="taStatus(row)" class="pd-status" :class="`pd-status--${taStatusTone(taStatus(row))}`" :data-ta-status="taStatus(row)">{{ taStatus(row) }}</span>

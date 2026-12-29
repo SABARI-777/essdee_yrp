@@ -312,6 +312,17 @@ test("formatPrintCell handles special columns and filter summary", () => {
 	const pcsProcessRow = { process_delivered: 400, process_delivered_uom: "pcs", process_received: 350, process_received_uom: "pcs" }
 	assert.equal(formatPrintCell(pcsProcessRow, "process_delivered").sub, "Pcs")
 	assert.equal(formatPrintCell(pcsProcessRow, "process_received").sub, "Pcs")
+	const zeroProcessRow = { process_delivered: 0, process_delivered_uom: "Kg", process_received: 0, process_received_uom: "pcs" }
+	assert.equal(formatPrintCell(zeroProcessRow, "process_delivered").sub, "Kg")
+	assert.equal(formatPrintCell(zeroProcessRow, "process_received").sub, "Pcs")
+
+	// Normal lot rows also show Pcs on PPO/Lot Qty, Cut, Stitch, Pack/Dispatch, and Balance.
+	const linkedLotRow = { ppo: "PPO-1", lot: "LOT-1", ppo_qty: 1000, qty: 800, cut: 600, stitch: 500, packed: 400, dispatch: 300, balance: 700 }
+	assert.equal(formatPrintCell(linkedLotRow, "ppo_qty").sub, "Pcs")
+	assert.equal(formatPrintCell(linkedLotRow, "cut").sub, "Pcs")
+	assert.equal(formatPrintCell(linkedLotRow, "stitch").sub, "Pcs")
+	assert.equal(formatPrintCell(linkedLotRow, "dispatch").sub, "Pcs")
+	assert.equal(formatPrintCell(linkedLotRow, "balance").sub, "Pcs")
 
 	// PPO-only print totals and process totals also display Pcs sublabel when unit is pieces
 	const ppoOnlyHtml = buildDashboardPrintHtml({
