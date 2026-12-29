@@ -79,6 +79,7 @@
 							@click="openConfirm('delete')"
 						/>
 						<Button
+							v-if="canSave"
 							:label="docName ? 'Save' : 'Save as Draft'"
 							icon="pi pi-save"
 							severity="secondary"
@@ -88,6 +89,7 @@
 							@click="saveDraft"
 						/>
 						<Button
+							v-if="canSubmit"
 							label="Submit"
 							icon="pi pi-check"
 							:loading="saving && activeAction === 'submit'"
@@ -773,6 +775,14 @@ const isCuttingDoc = computed(
 		|| (form.value.work_details.length > 0 && form.value.work_details.every((r) => r.operation === "Cutting")),
 )
 
+const canSave = computed(() =>
+	docName.value
+		? Boolean(context.value?.can_write_entries ?? true)
+		: Boolean(context.value?.can_create_entries ?? true),
+)
+const canSubmit = computed(() =>
+	Boolean(context.value?.can_submit_entries ?? true) && canSave.value,
+)
 const canCancel = computed(() => Boolean(context.value?.can_cancel_entries ?? context.value?.is_manager))
 const canDelete = computed(() => Boolean(context.value?.can_delete_entries ?? context.value?.is_manager))
 const unitList = computed(() => (context.value?.units?.length ? context.value.units : UNIT_OPTIONS))
@@ -1233,7 +1243,7 @@ async function executeConfirm() {
 			})
 		} else if (action === "delete") {
 			const id = docName.value
-			await bulkDeleteWorkEntries([id])
+			await bulkDeleteWorkEntries([id], props.departmentScope)
 			confirmVisible.value = false
 			router.push({ name: listRouteName.value, query: { flash: `Deleted ${id}.` } })
 		}

@@ -50,7 +50,7 @@
 							@click="loadRates({ silent: rows.length > 0 })"
 						/>
 					</div>
-					<div class="list-toolbar__primary">
+					<div v-if="canCreateRates" class="list-toolbar__primary">
 						<Button
 							:label="isManager ? 'New Item Rate' : 'Request Rate'"
 							icon="pi pi-plus"
@@ -490,7 +490,9 @@ const isCuttingScope = computed(() => props.departmentScope === "cutting")
 const backTo = computed(() => (isCuttingScope.value ? "/cutting" : "/finishing"))
 const backLabel = computed(() => (isCuttingScope.value ? "Cutting" : "Finishing"))
 
-const isManager = computed(() => Boolean(context.value?.is_manager || context.value?.can_approve_rates))
+const isManager = computed(() => Boolean(context.value?.can_approve_rates ?? context.value?.is_manager))
+const canCreateRates = computed(() => Boolean(context.value?.can_create_rates ?? true))
+const canDeleteRates = computed(() => Boolean(context.value?.can_delete_rates ?? isManager.value))
 const allowedOperations = computed(() => {
 	if (context.value?.allowed_operations?.length) return context.value.allowed_operations
 	return isCuttingScope.value ? ["Cutting"] : MANUAL_OPERATIONS
@@ -535,22 +537,26 @@ const someSelected = computed(() => selectedCount.value > 0 && selectedCount.val
 const bulkActionMenuItems = computed(() => {
 	const cancelCount = bulkSelection.value.cancellableIds.length
 	const deleteCount = bulkSelection.value.deletableIds.length
-	return [
-		{
+	const items = []
+	if (isManager.value) {
+		items.push({
 			label: `Cancel${countTag(cancelCount)}`,
 			icon: "pi pi-times",
 			class: "we-bulk-menu-danger",
 			disabled: !cancelCount || bulkBusy.value,
 			command: () => openBulkConfirm("cancel"),
-		},
-		{
+		})
+	}
+	if (canDeleteRates.value) {
+		items.push({
 			label: `Delete${countTag(deleteCount)}`,
 			icon: "pi pi-trash",
 			class: "we-bulk-menu-danger",
 			disabled: !deleteCount || bulkBusy.value,
 			command: () => openBulkConfirm("delete"),
-		},
-	]
+		})
+	}
+	return items
 })
 
 function statusCountFor(label) {
