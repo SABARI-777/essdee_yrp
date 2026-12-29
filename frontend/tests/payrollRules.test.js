@@ -201,7 +201,7 @@ test("columns follow the step and the chip", () => {
 	assert.deepEqual(keys(wages), ["shift_count", "shift_rate", "shift_amount", "piece_amount", "salary_amount", "canteen", "canteen_amount", "pf", "esi", "via_cash", "net_amount"])
 	assert.ok(wages.mode && wages.issueColumn && !wages.focused)
 	assert.ok(keys(rules.columnsFor("wages", "all", { rows: [baseRow({ welfare_fund: 20 })] })).includes("welfare_fund"))
-	assert.deepEqual(keys(rules.columnsFor("pf", "all")), ["shift_rate", "sd_minimum_wages", "shift_count", "payable_days", "ot_shifts", "piece_amount", "ot_amount", "pf_salary", "pf_gross", "salary_amount", "sd_uan", "sd_esic", "pf", "esi", "canteen_amount", "net_amount"])
+	assert.deepEqual(keys(rules.columnsFor("pf", "all")), ["shift_rate", "sd_minimum_wages", "shift_count", "payable_days", "ot_shifts", "piece_amount", "pf_salary", "hra", "ot_amount", "pf_gross", "salary_amount", "sd_uan", "sd_esic", "pf", "esi", "canteen_amount", "net_amount"])
 	const deductions = keys(rules.columnsFor("deductions", "all"))
 	assert.ok(deductions.includes("pf") && deductions.includes("esi"))
 	assert.equal(deductions.at(-1), "net_amount")
@@ -212,7 +212,7 @@ test("columns follow the step and the chip", () => {
 	const canteen = rules.columnsFor("pf", "all").columns.find((item) => item.key === "canteen_amount")
 	assert.equal(rules.columnValue(baseRow({ canteen: 0, canteen_amount: 500 }), canteen), 0)
 	assert.equal(rules.columnValue(baseRow({ canteen: 1, canteen_amount: 500 }), canteen), 500)
-	assert.deepEqual(keys(rules.columnsFor("pf", "pf")), ["sd_minimum_wages", "shift_count", "payable_days", "ot_shifts", "piece_amount", "ot_amount", "pf_salary", "pf_gross", "salary_amount", "pf", "esi", "net_amount"])
+	assert.deepEqual(keys(rules.columnsFor("pf", "pf")), ["sd_minimum_wages", "shift_count", "payable_days", "ot_shifts", "piece_amount", "pf_salary", "hra", "ot_amount", "pf_gross", "salary_amount", "pf", "esi", "net_amount"])
 	const pfColumns = rules.columnsFor("pf", "all").columns
 	const pfShifts = pfColumns.find((item) => item.key === "payable_days")
 	const otColumn = pfColumns.find((item) => item.key === "ot_shifts")
@@ -556,27 +556,30 @@ test("otShifts computes Piece Rate OT shifts from shift_count - payable_days and
 	assert.equal(exportRows[2][otIdx], 2.5)
 })
 
-test("PF Approval shows OT amount, PF salary, and Gross right after Piece ₹ for Piece Rate and Shift rows", () => {
+test("PF Approval shows PF salary, HRA, OT amount, and Gross right after Piece ₹ for Piece Rate and Shift rows", () => {
 	const pfColumns = rules.columnsFor("pf", "all").columns
 	const keys = pfColumns.map((col) => col.key)
 	const pieceIdx = keys.indexOf("piece_amount")
-	assert.deepEqual(keys.slice(pieceIdx, pieceIdx + 5), ["piece_amount", "ot_amount", "pf_salary", "pf_gross", "salary_amount"])
+	assert.deepEqual(keys.slice(pieceIdx, pieceIdx + 6), ["piece_amount", "pf_salary", "hra", "ot_amount", "pf_gross", "salary_amount"])
 
 	const withPfKeys = rules.columnsFor("pf", "pf").columns.map((col) => col.key)
 	const withPfPieceIdx = withPfKeys.indexOf("piece_amount")
-	assert.deepEqual(withPfKeys.slice(withPfPieceIdx, withPfPieceIdx + 5), ["piece_amount", "ot_amount", "pf_salary", "pf_gross", "salary_amount"])
+	assert.deepEqual(withPfKeys.slice(withPfPieceIdx, withPfPieceIdx + 6), ["piece_amount", "pf_salary", "hra", "ot_amount", "pf_gross", "salary_amount"])
 
-	const otAmountCol = pfColumns.find((col) => col.key === "ot_amount")
 	const pfSalaryCol = pfColumns.find((col) => col.key === "pf_salary")
+	const hraCol = pfColumns.find((col) => col.key === "hra")
+	const otAmountCol = pfColumns.find((col) => col.key === "ot_amount")
 	const pfGrossCol = pfColumns.find((col) => col.key === "pf_gross")
-	assert.equal(otAmountCol.label, "OT amount")
 	assert.equal(pfSalaryCol.label, "PF salary")
+	assert.equal(hraCol.label, "HRA")
+	assert.equal(otAmountCol.label, "OT amount")
 	assert.equal(pfGrossCol.label, "Gross")
-	assert.equal(otAmountCol.blankZero, true)
 	assert.equal(pfSalaryCol.blankZero, true)
+	assert.equal(hraCol.blankZero, true)
+	assert.equal(otAmountCol.blankZero, true)
 	assert.equal(pfGrossCol.blankZero, true)
 
-	// Piece Rate example: PF shifts=2, OT shifts=0.5, Min wages=444 => PF salary=888, OT amount=56, Gross=944
+	// Piece Rate example: PF shifts=2, OT shifts=0.5, Min wages=444 => PF salary=888, HRA=0, OT amount=56, Gross=944
 	const samplePiece = baseRow({
 		employee: "PR-944",
 		employment_type: "Piece Rate",
@@ -590,10 +593,11 @@ test("PF Approval shows OT amount, PF salary, and Gross right after Piece ₹ fo
 	})
 	const sampleProfile = { sd_minimum_wages: 444, sd_uan: "1000", sd_esic: "2000" }
 	assert.equal(rules.pfSalaryAmount(samplePiece, sampleProfile), 888)
+	assert.equal(rules.hraAmount(samplePiece, sampleProfile), 0)
 	assert.equal(rules.otAmount(samplePiece, sampleProfile), 56)
 	assert.equal(rules.pfGrossAmount(samplePiece, sampleProfile), 944)
 
-	// Factory Excel VINCENT PACKING: PF shifts=5.5, OT shifts=2.5, Min wages=444 => OT amount=278, PF salary=2442, Gross=2720
+	// Factory Excel VINCENT PACKING: PF shifts=5.5, OT shifts=2.5, Min wages=444 => PF salary=2442, HRA=0, OT amount=278, Gross=2720
 	const vincent = baseRow({
 		employee: "SD0200803",
 		employment_type: "Piece Rate",
@@ -609,30 +613,58 @@ test("PF Approval shows OT amount, PF salary, and Gross right after Piece ₹ fo
 	const profiles = new Map([
 		["SD0200803", { sd_minimum_wages: 444, sd_uan: "1001", sd_esic: "2001" }],
 		["SHIFT-1", { sd_minimum_wages: 444, sd_uan: "1002", sd_esic: "2002" }],
+		["LOWRATE-1", { sd_minimum_wages: 444, sd_uan: "1003", sd_esic: "2003" }],
+		["STAFF-1", { sd_minimum_wages: 444, sd_uan: "1004", sd_esic: "2004" }],
 		["NOPF-1", { sd_minimum_wages: 444, sd_uan: "", sd_esic: "" }],
 	])
-	assert.equal(rules.columnValue(vincent, otAmountCol, profiles), 278)
 	assert.equal(rules.columnValue(vincent, pfSalaryCol, profiles), 2442)
+	assert.equal(rules.columnValue(vincent, hraCol, profiles), 0)
+	assert.equal(rules.columnValue(vincent, otAmountCol, profiles), 278)
 	assert.equal(rules.columnValue(vincent, pfGrossCol, profiles), 2720)
 	// Fallback before profile finishes loading uses gross_salary for Piece Rate PF salary
 	assert.equal(rules.columnValue(vincent, pfSalaryCol, new Map()), 2442)
+	assert.equal(rules.columnValue(vincent, hraCol, new Map()), 0)
 	assert.equal(rules.columnValue(vincent, pfGrossCol, new Map()), 2442)
 
-	// Shift employee: OT amount uses shift_rate ((500 / 8) * 2 * 1.5 = 187.5 -> 188), PF salary uses min_wages (6 * 444 = 2664), Gross = 2852
+	// Shift employee: PF salary uses min_wages (6 * 444 = 2664), HRA uses ((500 - 444) * (6 + 1.5) = 420), OT amount uses shift_rate ((500 / 8) * 2 * 1.5 = 188), Gross = 2852
 	const shiftRow = baseRow({
 		employee: "SHIFT-1",
 		employment_type: "Shift",
 		shift_count: 7.5,
 		payable_days: 6,
 		shift_rate: 500,
+		gross_salary: 3084,
 		pf: 320,
 		esi: 24,
 	})
-	assert.equal(rules.columnValue(shiftRow, otAmountCol, profiles), 188)
 	assert.equal(rules.columnValue(shiftRow, pfSalaryCol, profiles), 2664)
+	assert.equal(rules.columnValue(shiftRow, hraCol, profiles), 420)
+	assert.equal(rules.columnValue(shiftRow, otAmountCol, profiles), 188)
 	assert.equal(rules.columnValue(shiftRow, pfGrossCol, profiles), 2852)
 
-	// Non-Piece Rate row with explicit gross_salary uses roundHalfUp(gross_salary)
+	// Shift employee with shift_rate <= min_wages gets HRA = 0; Staff always gets HRA = 0
+	const lowRateShift = baseRow({
+		employee: "LOWRATE-1",
+		employment_type: "Shift",
+		shift_count: 6,
+		payable_days: 6,
+		shift_rate: 400,
+		pf: 320,
+		esi: 20,
+	})
+	assert.equal(rules.hraAmount(lowRateShift, profiles.get("LOWRATE-1")), 0)
+	const staffRow = baseRow({
+		employee: "STAFF-1",
+		employment_type: "Staff",
+		shift_count: 6,
+		payable_days: 6,
+		shift_rate: 600,
+		pf: 320,
+		esi: 20,
+	})
+	assert.equal(rules.hraAmount(staffRow, profiles.get("STAFF-1")), 0)
+
+	// Non-Piece Rate row with explicit gross_salary still uses min_wages * payable_days when profile min_wages is loaded, and falls back to gross_salary before profile loads
 	const shiftWithGross = baseRow({
 		employee: "SHIFT-1",
 		employment_type: "Shift",
@@ -643,10 +675,11 @@ test("PF Approval shows OT amount, PF salary, and Gross right after Piece ₹ fo
 		pf: 300,
 		esi: 20,
 	})
-	assert.equal(rules.pfSalaryAmount(shiftWithGross, profiles.get("SHIFT-1")), 2500)
-	assert.equal(rules.pfGrossAmount(shiftWithGross, profiles.get("SHIFT-1")), 2500)
+	assert.equal(rules.pfSalaryAmount(shiftWithGross, profiles.get("SHIFT-1")), 2664)
+	assert.equal(rules.pfSalaryAmount(shiftWithGross, undefined), 2500)
+	assert.equal(rules.pfGrossAmount(shiftWithGross, profiles.get("SHIFT-1")), 2664)
 
-	// Employee without UAN/ESIC (No PF): OT amount, PF salary, and Gross are all 0 (shown as —)
+	// Employee without UAN/ESIC (No PF): PF salary, HRA, OT amount, and Gross are all 0 (shown as —)
 	const noPfRow = baseRow({
 		employee: "NOPF-1",
 		employment_type: "Piece Rate",
@@ -658,28 +691,33 @@ test("PF Approval shows OT amount, PF salary, and Gross right after Piece ₹ fo
 		esi: 0,
 	})
 	assert.equal(rules.pfGrossAmount(noPfRow, profiles.get("NOPF-1")), 0)
-	assert.equal(rules.columnValue(noPfRow, otAmountCol, profiles), 0)
 	assert.equal(rules.columnValue(noPfRow, pfSalaryCol, profiles), 0)
+	assert.equal(rules.columnValue(noPfRow, hraCol, profiles), 0)
+	assert.equal(rules.columnValue(noPfRow, otAmountCol, profiles), 0)
 	assert.equal(rules.columnValue(noPfRow, pfGrossCol, profiles), 0)
 
-	// Excel export places OT Amount, PF Salary, and Gross right after Piece Pay (before Salary)
+	// Excel export places PF Salary, HRA, OT Amount, and Gross right after Piece Pay (before Salary)
 	const exportRows = rules.buildPayrollExportRows(
 		[withIssues(rules.calculateRow(vincent)), withIssues(rules.calculateRow(shiftRow))],
 		{ profiles },
 	)
 	const piecePayIdx = exportRows[0].indexOf("Piece Pay")
-	assert.deepEqual(exportRows[0].slice(piecePayIdx, piecePayIdx + 5), ["Piece Pay", "OT Amount", "PF Salary", "Gross", "Salary"])
-	const otAmtIdx = exportRows[0].indexOf("OT Amount")
+	assert.deepEqual(exportRows[0].slice(piecePayIdx, piecePayIdx + 6), ["Piece Pay", "PF Salary", "HRA", "OT Amount", "Gross", "Salary"])
 	const pfSalIdx = exportRows[0].indexOf("PF Salary")
+	const hraIdx = exportRows[0].indexOf("HRA")
+	const otAmtIdx = exportRows[0].indexOf("OT Amount")
 	const grossIdx = exportRows[0].indexOf("Gross")
-	assert.equal(exportRows[1][otAmtIdx], 278)
 	assert.equal(exportRows[1][pfSalIdx], 2442)
+	assert.equal(exportRows[1][hraIdx], 0)
+	assert.equal(exportRows[1][otAmtIdx], 278)
 	assert.equal(exportRows[1][grossIdx], 2720)
-	assert.equal(exportRows[2][otAmtIdx], 188)
 	assert.equal(exportRows[2][pfSalIdx], 2664)
+	assert.equal(exportRows[2][hraIdx], 420)
+	assert.equal(exportRows[2][otAmtIdx], 188)
 	assert.equal(exportRows[2][grossIdx], 2852)
-	assert.equal(exportRows[3][otAmtIdx], 278 + 188)
 	assert.equal(exportRows[3][pfSalIdx], 2442 + 2664)
+	assert.equal(exportRows[3][hraIdx], 420)
+	assert.equal(exportRows[3][otAmtIdx], 278 + 188)
 	assert.equal(exportRows[3][grossIdx], 2720 + 2852)
 })
 
@@ -690,8 +728,9 @@ test("employees with UAN and ESIC whose sd_esic_uan_date starts after the period
 	assert.equal(PROFILE_FIELDS[esicIdx + 1], "sd_esic_uan_date", "sd_esic_uan_date sits right after sd_esic")
 
 	const pfColumns = rules.columnsFor("pf", "all").columns
-	const otAmountCol = pfColumns.find((col) => col.key === "ot_amount")
 	const pfSalaryCol = pfColumns.find((col) => col.key === "pf_salary")
+	const hraCol = pfColumns.find((col) => col.key === "hra")
+	const otAmountCol = pfColumns.find((col) => col.key === "ot_amount")
 	const pfGrossCol = pfColumns.find((col) => col.key === "pf_gross")
 
 	const profiles = new Map([
@@ -722,11 +761,13 @@ test("employees with UAN and ESIC whose sd_esic_uan_date starts after the period
 	})
 
 	for (const row of [futurePieceRow, futureShiftRow]) {
-		assert.equal(rules.otAmount(row, profiles.get(row.employee)), 0)
 		assert.equal(rules.pfSalaryAmount(row, profiles.get(row.employee)), 0)
+		assert.equal(rules.hraAmount(row, profiles.get(row.employee)), 0)
+		assert.equal(rules.otAmount(row, profiles.get(row.employee)), 0)
 		assert.equal(rules.pfGrossAmount(row, profiles.get(row.employee)), 0)
-		assert.equal(rules.columnValue(row, otAmountCol, profiles), 0)
 		assert.equal(rules.columnValue(row, pfSalaryCol, profiles), 0)
+		assert.equal(rules.columnValue(row, hraCol, profiles), 0)
+		assert.equal(rules.columnValue(row, otAmountCol, profiles), 0)
 		assert.equal(rules.columnValue(row, pfGrossCol, profiles), 0)
 	}
 
