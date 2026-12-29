@@ -1,10 +1,11 @@
-"""Planning Target Tracking report, 90-day DocType snapshots, and planned-target / reason persistence."""
+"""Planning Target Tracking report, stored DocType records, manual generation, and planned-target / reason persistence."""
 
 from __future__ import annotations
 
 import json
 import re
 from collections import defaultdict
+from contextlib import contextmanager
 from datetime import timedelta
 
 import frappe
@@ -29,7 +30,6 @@ DEPARTMENTS = TARGET_TRACKING_DEPARTMENTS
 SEWING_DEPARTMENTS = frozenset(DEPARTMENTS[5:])
 DEFAULT_SNAPSHOT_DAYS = 90
 MAX_RANGE_DAYS = 30
-SEWING_LINE_OUTPUT_TYPE = "Line Output"
 RANGE_REPORT_KEY = "planning-target-tracking-range"
 PRODUCTION_SOURCE_DOCTYPES = (
 	"SD YRP Cutting LaySheet",
@@ -71,6 +71,10 @@ def can_view() -> bool:
 
 def can_write() -> bool:
 	return bool(frappe.has_permission(DOCTYPE, "write") and frappe.has_permission(DOCTYPE, "create"))
+
+
+def can_generate() -> bool:
+	return bool(can_write() and _has_full_production_read_access())
 
 
 def _has_full_production_read_access() -> bool:
@@ -638,16 +642,19 @@ def collect_packing_actuals(
 
 
 def _sewing_output_types() -> tuple[str, str]:
+	line_output_type = cstr(
+		frappe.db.get_single_value("SD YRP MRP Settings", "sewing_line_output_type")
+	).strip()
 	checking_type = cstr(
 		frappe.db.get_single_value("SD YRP MRP Settings", "type_wise_diff_summary")
 	).strip()
-	return SEWING_LINE_OUTPUT_TYPE, checking_type
+	return line_output_type, checking_type
 
 
 def collect_sewing_actuals(
 	from_date, to_date, details: dict[tuple[str, str, str], dict] | None = None
 ) -> tuple[dict[tuple[str, str, str], float], dict[tuple[str, str, str], float]]:
-	"""Aggregate Sewing Line 1..5 Line Output and Checking Output (type_wise_diff_summary)."""
+	"""Aggregate Sewing Line 1..5 Line Output (sewing_line_output_type) and Checking Output (type_wise_diff_summary)."""
 
 	line_actuals: dict[tuple[str, str, str], float] = defaultdict(float)
 	checking_actuals: dict[tuple[str, str, str], float] = defaultdict(float)
@@ -658,9 +665,13 @@ def collect_sewing_actuals(
 		return line_actuals, checking_actuals
 
 	line_output_type, checking_type = _sewing_output_types()
-	input_types = [line_output_type]
+	input_types = []
+	if line_output_type:
+		input_types.append(line_output_type)
 	if checking_type and checking_type not in input_types:
 		input_types.append(checking_type)
+	if not input_types:
+		return line_actuals, checking_actuals
 
 	entries = frappe.get_list(
 		"SD YRP Sewing Plan Entry Detail",
@@ -721,7 +732,7 @@ def collect_sewing_actuals(
 		line_entry_names = {
 			entry["name"]
 			for entry, _dept in matched_entries
-			if entry["sewing_plan"] in plan_meta and entry["input_type"] == line_output_type
+			if entry["sewing_plan"] in plan_meta and line_output_type and entry["input_type"] == line_output_type
 		}
 		variants = {
 			row["item_variant"]
@@ -752,7 +763,7 @@ def collect_sewing_actuals(
 		if not entry_rows:
 			continue
 		key = (str(getdate(entry["entry_date"])), department, plan["item"])
-		is_line_output = entry["input_type"] == line_output_type
+		is_line_output = bool(line_output_type and entry["input_type"] == line_output_type)
 		is_checking = bool(checking_type and entry["input_type"] == checking_type)
 		ipd_name, ipd = lot_ipds.get(plan["lot"], (None, None))
 		primary_attr = cstr((ipd or {}).get("primary_item_attribute")).strip() or "Size"
@@ -884,10 +895,20 @@ def _styles_by_slot(
 	return {slot: sorted(styles) for slot, styles in slots.items()}
 
 
-def _load_saved_records(from_date, to_date) -> tuple[dict[tuple[str, str], dict], dict[tuple[str, str, str], dict]]:
+def _load_saved_records(
+	from_date=None, to_date=None
+) -> tuple[dict[tuple[str, str], dict], dict[tuple[str, str, str], dict]]:
+	filters = {}
+	if from_date is not None and to_date is not None:
+		filters["target_date"] = ["between", [from_date, to_date]]
+	elif from_date is not None:
+		filters["target_date"] = [">=", from_date]
+	elif to_date is not None:
+		filters["target_date"] = ["<=", to_date]
+
 	rows = frappe.get_list(
 		DOCTYPE,
-		filters={"target_date": ["between", [from_date, to_date]]},
+		filters=filters,
 		fields=SAVED_RECORD_FIELDS,
 		order_by="target_date desc, department asc, style asc",
 		limit_page_length=0,
@@ -1289,6 +1310,165 @@ def _expire_range_report_jobs() -> None:
 	)
 
 
+@contextmanager
+def _administrator_scope():
+	"""Temporarily elevate session.user to Administrator without clobbering form_dict, sid, or session.data."""
+
+	session = getattr(frappe.local, "session", None)
+	prev_user = getattr(session, "user", None)
+	if not session or prev_user == "Administrator":
+		yield
+		return
+	prev_role_perms = getattr(frappe.local, "role_permissions", None)
+	prev_user_perms = getattr(frappe.local, "user_perms", None)
+	try:
+		session.user = "Administrator"
+		frappe.local.role_permissions = {}
+		frappe.local.user_perms = None
+		yield
+	finally:
+		session.user = prev_user
+		if prev_role_perms is not None:
+			frappe.local.role_permissions = prev_role_perms
+		frappe.local.user_perms = prev_user_perms
+
+
+def _extract_source_candidate_dates(doc) -> set:
+	doctype = getattr(doc, "doctype", "")
+	if doctype in ("YRP Delivery Challan", "YRP Goods Received Note") and not cint(getattr(doc, "includes_packing", 0)):
+		return set()
+
+	getter = getattr(doc, "get_doc_before_save", None)
+	previous = getter() if callable(getter) else None
+	candidate_dates = set()
+
+	if doctype in ("SD YRP Cutting Plan", "SD YRP Cutting Order"):
+		if not previous:
+			return set()
+		loc_changed = cstr(getattr(doc, "cutting_location", "")).strip() != cstr(getattr(previous, "cutting_location", "")).strip()
+		manual_changed = cint(getattr(doc, "is_manual_entry", 0)) != cint(getattr(previous, "is_manual_entry", 0))
+		if not loc_changed and not manual_changed:
+			return set()
+		link_field = "cutting_plan" if doctype == "SD YRP Cutting Plan" else "cutting_order"
+		for dt in frappe.get_all(
+			"SD YRP Cutting LaySheet",
+			filters={link_field: getattr(doc, "name", ""), "status": ["!=", "Cancelled"]},
+			pluck="bundle_generated_date",
+			limit_page_length=0,
+		):
+			if dt:
+				candidate_dates.add(getdate(dt))
+	else:
+		for source in (doc, previous):
+			if not source:
+				continue
+			if doctype == "SD YRP Cutting LaySheet":
+				dt = getattr(source, "bundle_generated_date", None)
+			elif doctype == "SD YRP Sewing Plan Entry Detail":
+				dt = getattr(source, "entry_date", None)
+			else:
+				dt = getattr(source, "actual_date", None) or getattr(source, "posting_date", None)
+			if dt:
+				candidate_dates.add(getdate(dt))
+	return candidate_dates
+
+
+def refresh_generated_target_tracking_dates(dates) -> int:
+	"""Re-sync ONLY dates that are already generated (snapshot_synced_on IS NOT NULL) in SD YRP Target Tracking.
+
+	Never creates records for un-generated dates. Runs under _administrator_scope() so restricted production
+	operators cancelling or updating an entry never overwrite shared snapshots with User Permission-scoped data.
+	"""
+
+	today_d = getdate(today())
+	candidate_dates = sorted({getdate(d) for d in (dates or ()) if d and getdate(d) <= today_d})
+	if not candidate_dates:
+		return 0
+
+	generated_dates = frappe.db.sql_list(
+		"""
+		SELECT DISTINCT target_date
+		FROM `tabSD YRP Target Tracking`
+		WHERE target_date IN %(dates)s
+			AND (
+				snapshot_synced_on IS NOT NULL
+				OR IFNULL(achieved_target, 0) > 0
+				OR IFNULL(has_checking_op, 0) = 1
+				OR TRIM(IFNULL(styles_list, '')) != ''
+			)
+		""",
+		{"dates": tuple(candidate_dates)},
+	)
+	target_dates = sorted({getdate(d) for d in generated_dates if d})
+	if not target_dates:
+		return 0
+
+	written = 0
+	cleared_any = False
+	with _administrator_scope():
+		from_d, to_d = target_dates[0], target_dates[-1]
+		spans = _contiguous_date_spans(target_dates)
+		actuals, checking, style_details = _collect_actuals_for_spans(spans, include_details=True)
+		defaults, specific = _load_saved_records(from_d, to_d)
+		report_rows = build_report_rows(
+			list(reversed(target_dates)),
+			actuals,
+			checking,
+			defaults,
+			specific,
+			style_details=style_details,
+		)
+		rows_by_date: dict[str, list[dict]] = defaultdict(list)
+		for row in report_rows:
+			rows_by_date[row["date"]].append(row)
+
+		rows_to_persist: list[dict] = []
+		for current_date in target_dates:
+			date_str = str(current_date)
+			date_rows = rows_by_date.get(date_str, [])
+			if any(_row_has_production_data(row) for row in date_rows):
+				rows_to_persist.extend(date_rows)
+			else:
+				if _clear_empty_generated_date(date_str, defaults):
+					cleared_any = True
+
+		if rows_to_persist:
+			written = _persist_snapshot_rows(rows_to_persist, defaults, ignore_permissions=True)
+		if rows_to_persist or cleared_any:
+			_expire_range_report_jobs()
+	return written
+
+
+def refresh_generated_target_tracking_on_source_change(doc, method=None) -> None:
+	"""DocEvent hook: automatically refresh already-generated Target Tracking dates when source docs change or cancel."""
+
+	if getattr(frappe.flags, "in_target_tracking_refresh", False):
+		return
+	candidate_dates = _extract_source_candidate_dates(doc)
+	if not candidate_dates:
+		return
+	frappe.flags.in_target_tracking_refresh = True
+	savepoint = "tt_auto_refresh"
+	msg_log = getattr(frappe.local, "message_log", None)
+	msg_len = len(msg_log) if isinstance(msg_log, list) else None
+	try:
+		frappe.db.savepoint(savepoint)
+		refresh_generated_target_tracking_dates(candidate_dates)
+		frappe.db.release_savepoint(savepoint)
+	except frappe.QueryDeadlockError:
+		raise
+	except Exception:
+		frappe.db.rollback(save_point=savepoint)
+		if msg_len is not None and isinstance(getattr(frappe.local, "message_log", None), list):
+			del frappe.local.message_log[msg_len:]
+		frappe.log_error(
+			title="Target Tracking Auto-Refresh Failed",
+			message=frappe.get_traceback(),
+		)
+	finally:
+		frappe.flags.in_target_tracking_refresh = False
+
+
 def invalidate_target_tracking_snapshot(doc, method=None) -> None:
 	"""DocEvent hook: mark affected dates inside the 90-day window stale when source production docs change."""
 
@@ -1429,58 +1609,47 @@ def sync_daily_target_tracking_snapshots() -> dict:
 	return result
 
 
-def _run_default_90_day_from_doctype(progress=None) -> list[dict]:
-	"""Serve the default 90-day view (Today -> 90th day ago) from SD YRP Target Tracking, refreshing Today & stale dates live."""
-
-	dates = default_snapshot_dates()
-	start_d, end_d = dates[-1], dates[0]
-	if progress:
-		progress(1, 5)
-
-	defaults, specific = _load_saved_records(start_d, end_d)
-	legacy_by_slot = _group_legacy_specific(specific)
-
-	unsynced_dates = []
-	for current_date in dates:
-		date_str = str(current_date)
-		if current_date == end_d:
-			continue
-		if not all(defaults.get((date_str, dept), {}).get("snapshot_synced_on") for dept in DEPARTMENTS):
-			unsynced_dates.append(current_date)
-
-	live_rows_by_slot: dict[tuple[str, str], dict] = {}
-	refresh_dates = sorted({end_d, *unsynced_dates}, reverse=True)
-	spans = _contiguous_date_spans(refresh_dates)
-	actuals, checking, style_details = _collect_actuals_for_spans(spans, include_details=True)
-	if progress:
-		progress(3, 5)
-
-	computed_refresh_rows = build_report_rows(
-		refresh_dates,
-		actuals,
-		checking,
-		defaults,
-		specific,
-		style_details=style_details,
+def _stored_record_has_content(rec: dict | None) -> bool:
+	if not rec:
+		return False
+	return bool(
+		rec.get("snapshot_synced_on")
+		or rec.get("has_planned_target")
+		or cstr(rec.get("reason")).strip()
+		or flt(rec.get("achieved_target")) > 0
+		or rec.get("has_checking_op")
+		or cstr(rec.get("styles_list")).strip()
 	)
-	for row in computed_refresh_rows:
-		live_rows_by_slot[(row["date"], row["department"])] = row
 
-	# Only persist back to shared snapshots if the caller has full unscoped read access to all production sources.
-	if can_write() and _has_full_production_read_access():
-		_persist_snapshot_rows(computed_refresh_rows, defaults, ignore_permissions=False)
-	if progress:
-		progress(4, 5)
+
+def _build_rows_from_doctype(
+	defaults: dict[tuple[str, str], dict],
+	specific: dict[tuple[str, str, str], dict],
+	*,
+	allowed_dates: list | None = None,
+) -> list[dict]:
+	"""Build consolidated Target Tracking rows strictly from stored SD YRP Target Tracking records."""
+
+	legacy_by_slot = _group_legacy_specific(specific)
+	stored_date_strs = {
+		*(date_str for (date_str, _dept), rec in defaults.items() if _stored_record_has_content(rec)),
+		*(date_str for (date_str, _dept, _style), rec in specific.items() if _stored_record_has_content(rec)),
+	}
+	if not stored_date_strs:
+		return []
+
+	if allowed_dates is not None:
+		ordered_dates = [str(d) for d in allowed_dates if str(d) in stored_date_strs]
+	else:
+		ordered_dates = sorted(stored_date_strs, reverse=True)
 
 	rows = []
-	for current_date in dates:
-		date_str = str(current_date)
+	for date_str in ordered_dates:
 		for dept in DEPARTMENTS:
 			slot = (date_str, dept)
-			if slot in live_rows_by_slot:
-				rows.append(live_rows_by_slot[slot])
-			else:
-				rows.append(_row_from_stored_record(date_str, dept, defaults.get(slot), legacy_by_slot.get(slot, [])))
+			rows.append(
+				_row_from_stored_record(date_str, dept, defaults.get(slot), legacy_by_slot.get(slot, []))
+			)
 	return rows
 
 
@@ -1495,12 +1664,15 @@ def run(filters=None, progress=None) -> dict:
 		and not cstr(filters.get("to_date")).strip()
 	)
 	if progress:
-		progress(0, 5)
+		progress(0, 2)
 
 	if is_default:
-		rows = _run_default_90_day_from_doctype(progress=progress)
+		defaults, specific = _load_saved_records()
 		if progress:
-			progress(5, 5)
+			progress(1, 2)
+		rows = _build_rows_from_doctype(defaults, specific)
+		if progress:
+			progress(2, 2)
 		return {
 			"columns": _report_columns(),
 			"result": rows,
@@ -1508,13 +1680,12 @@ def run(filters=None, progress=None) -> dict:
 
 	dates = resolve_date_range(filters)
 	from_date, to_date = min(dates), max(dates)
-	actuals, checking, style_details = _collect_all_actuals(
-		from_date, to_date, include_details=True, progress=progress
-	)
 	defaults, specific = _load_saved_records(from_date, to_date)
-	rows = build_report_rows(dates, actuals, checking, defaults, specific, style_details=style_details)
 	if progress:
-		progress(5, 5)
+		progress(1, 2)
+	rows = _build_rows_from_doctype(defaults, specific, allowed_dates=dates)
+	if progress:
+		progress(2, 2)
 
 	return {
 		"columns": _report_columns(),
@@ -1546,37 +1717,20 @@ def dependency_doctypes(filters=None) -> list[str]:
 	]
 
 
-@frappe.whitelist()
-def get_planned_targets(mode="date", date=None, from_date=None, to_date=None) -> dict:
-	"""Return an editable 10-department grid (Department, Style list, whole Planned Target) for selected date(s)."""
-
-	require_access()
+def _resolve_planned_dates(mode="date", date=None, from_date=None, to_date=None) -> list:
 	clean_mode = cstr(mode).strip().lower()
 	if clean_mode == "default" or (clean_mode != "range" and not date and not from_date and not to_date):
 		clean_mode = "date"
 		date = date or today()
-	dates = sorted(resolve_date_range({"mode": clean_mode, "date": date, "from_date": from_date, "to_date": to_date}))
-	from_d, to_d = dates[0], dates[-1]
-	defaults, specific = _load_saved_records(from_d, to_d)
+	return sorted(resolve_date_range({"mode": clean_mode, "date": date, "from_date": from_date, "to_date": to_date}))
+
+
+def _build_planned_targets_payload(
+	dates: list,
+	defaults: dict[tuple[str, str], dict],
+	specific: dict[tuple[str, str, str], dict],
+) -> dict:
 	legacy_by_slot = _group_legacy_specific(specific)
-
-	today_date = getdate(today())
-	live_dates = []
-	for current_date in dates:
-		date_str = str(current_date)
-		is_synced_past = current_date < today_date and all(
-			defaults.get((date_str, dept), {}).get("snapshot_synced_on") for dept in DEPARTMENTS
-		)
-		if not is_synced_past:
-			live_dates.append(current_date)
-
-	live_styles_map: dict[tuple[str, str], list[str]] = {}
-	if live_dates:
-		spans = _contiguous_date_spans(live_dates)
-		actuals, checking, _details = _collect_actuals_for_spans(spans, include_details=False)
-		live_styles_map = _styles_by_slot(actuals, checking)
-	live_date_strs = {str(d) for d in live_dates}
-
 	rows = []
 	for current_date in dates:
 		date_str = str(current_date)
@@ -1586,11 +1740,8 @@ def get_planned_targets(mode="date", date=None, from_date=None, to_date=None) ->
 			legacy_recs = legacy_by_slot.get(slot, [])
 			planned, has_planned = _resolve_slot_planned_target(default_rec, legacy_recs)
 			reason = _resolve_slot_reason(default_rec, legacy_recs)
-			if date_str in live_date_strs:
-				styles = live_styles_map.get(slot, [])
-			else:
-				stored_text = cstr((default_rec or {}).get("styles_list")).strip()
-				styles = [s.strip() for s in stored_text.split(",") if s.strip()]
+			stored_text = cstr((default_rec or {}).get("styles_list")).strip()
+			styles = [s.strip() for s in stored_text.split(",") if s.strip()]
 			rows.append(
 				{
 					"name": default_rec["name"] if default_rec else "",
@@ -1600,6 +1751,7 @@ def get_planned_targets(mode="date", date=None, from_date=None, to_date=None) ->
 					"styles": styles,
 					"planned_target": round(planned, 2) if has_planned else None,
 					"reason": reason,
+					"is_generated": bool(default_rec and default_rec.get("snapshot_synced_on")),
 				}
 			)
 
@@ -1607,8 +1759,246 @@ def get_planned_targets(mode="date", date=None, from_date=None, to_date=None) ->
 		"dates": [str(d) for d in dates],
 		"departments": list(DEPARTMENTS),
 		"can_write": can_write(),
+		"can_generate": can_generate(),
 		"rows": rows,
 	}
+
+
+@frappe.whitelist()
+def get_planned_targets(mode="date", date=None, from_date=None, to_date=None) -> dict:
+	"""Return stored 10-department Planned Target grid for selected date(s) without live production fetches."""
+
+	require_access()
+	dates = _resolve_planned_dates(mode=mode, date=date, from_date=from_date, to_date=to_date)
+	from_d, to_d = dates[0], dates[-1]
+	defaults, specific = _load_saved_records(from_d, to_d)
+	return _build_planned_targets_payload(dates, defaults, specific)
+
+
+def _row_has_production_data(row: dict) -> bool:
+	return bool(
+		flt(row.get("achieved_target")) > 0
+		or (row.get("checking_op") is not None and flt(row.get("checking_op")) > 0)
+		or row.get("styles")
+	)
+
+
+def _format_short_date(date_str: str) -> str:
+	return getdate(date_str).strftime("%d-%b-%y")
+
+
+def _format_generate_summary(
+	*,
+	generated_dates: list[str],
+	skipped_future_dates: list[str],
+	skipped_empty_dates: list[str],
+) -> str:
+	gen_n = len(generated_dates)
+	fut_n = len(skipped_future_dates)
+	emp_n = len(skipped_empty_dates)
+
+	if gen_n == 0:
+		if fut_n and not emp_n:
+			if fut_n == 1:
+				return _(
+					"Ready to enter Planned Targets for {0}. No empty records were created."
+				).format(_format_short_date(skipped_future_dates[0]))
+			return _(
+				"Ready to enter Planned Targets for {0} future dates. No empty records were created."
+			).format(fut_n)
+		if emp_n and not fut_n:
+			if emp_n == 1:
+				return _(
+					"No production data found for {0}. Enter Planned Targets if needed — no empty records were created."
+				).format(_format_short_date(skipped_empty_dates[0]))
+			return _(
+				"No production data found for the selected {0} dates. Enter Planned Targets if needed — no empty records were created."
+			).format(emp_n)
+		return _(
+			"No production data found for past/today dates, and {0} future {1} ready for Planned Target entry. No empty records were created."
+		).format(fut_n, "date is" if fut_n == 1 else "dates are")
+
+	dept_count = len(DEPARTMENTS)
+	if gen_n == 1:
+		base = _("Generated target tracking data for {0} ({1} departments).").format(
+			_format_short_date(generated_dates[0]), dept_count
+		)
+	else:
+		base = _("Generated target tracking data for {0} dates ({1} departments each).").format(
+			gen_n, dept_count
+		)
+
+	notes: list[str] = []
+	if emp_n:
+		notes.append(f"{emp_n} {'date' if emp_n == 1 else 'dates'} with no production data")
+	if fut_n:
+		notes.append(f"{fut_n} future {'date' if fut_n == 1 else 'dates'}")
+	if notes:
+		return f"{base} Skipped {' and '.join(notes)}."
+	return base
+
+
+def _clear_empty_generated_date(
+	date_str: str,
+	defaults: dict[tuple[str, str], dict],
+) -> bool:
+	"""Clear stale generated snapshots for a date with zero production output while preserving planned targets and reasons."""
+
+	mutated = False
+	can_delete = bool(frappe.has_permission(DOCTYPE, "delete"))
+	for dept in DEPARTMENTS:
+		slot = (date_str, dept)
+		rec = defaults.get(slot)
+		if not rec or not rec.get("name"):
+			continue
+		db_vals = frappe.db.get_value(
+			DOCTYPE,
+			rec["name"],
+			[
+				"planned_target",
+				"has_planned_target",
+				"reason",
+				"snapshot_synced_on",
+				"achieved_target",
+				"styles_list",
+				"has_checking_op",
+			],
+			as_dict=True,
+			for_update=True,
+		)
+		if not db_vals:
+			defaults.pop(slot, None)
+			continue
+
+		db_has_planned = bool(cint(db_vals.get("has_planned_target")))
+		db_planned = round(flt(db_vals.get("planned_target")), 2) if db_has_planned else 0.0
+		db_reason = cstr(db_vals.get("reason")).strip()
+		has_user_data = db_has_planned or bool(db_reason)
+		if has_user_data or not can_delete:
+			if (
+				not db_vals.get("snapshot_synced_on")
+				and not flt(db_vals.get("achieved_target"))
+				and not cstr(db_vals.get("styles_list")).strip()
+				and not cint(db_vals.get("has_checking_op"))
+			):
+				defaults[slot] = {
+					**rec,
+					"planned_target": db_planned,
+					"has_planned_target": db_has_planned,
+					"reason": db_reason,
+				}
+				continue
+			diff = round(0.0 - db_planned, 2)
+			has_pct = 1 if db_planned > 0 else 0
+			frappe.db.set_value(
+				DOCTYPE,
+				rec["name"],
+				{
+					"styles_list": "",
+					"achieved_target": 0.0,
+					"checking_op": 0.0,
+					"has_checking_op": 0,
+					"diff": diff,
+					"achieved_pct": 0.0,
+					"has_achieved_pct": has_pct,
+					"style_details_json": "[]",
+					"snapshot_synced_on": None,
+				},
+				update_modified=False,
+			)
+			defaults[slot] = {
+				**rec,
+				"planned_target": db_planned,
+				"has_planned_target": db_has_planned,
+				"reason": db_reason,
+				"styles_list": "",
+				"achieved_target": 0.0,
+				"checking_op": None,
+				"has_checking_op": False,
+				"diff": diff,
+				"achieved_pct": 0.0 if has_pct else None,
+				"has_achieved_pct": bool(has_pct),
+				"style_details_json": "[]",
+				"snapshot_synced_on": None,
+			}
+			mutated = True
+		else:
+			frappe.db.delete(DOCTYPE, {"name": rec["name"]})
+			defaults.pop(slot, None)
+			mutated = True
+	return mutated
+
+
+@frappe.whitelist()
+def generate_target_tracking(mode="date", date=None, from_date=None, to_date=None) -> dict:
+	"""Fetch live production data for eligible date(s) (<= today) and store into SD YRP Target Tracking only when production data exists."""
+
+	require_write_access()
+	if not _has_full_production_read_access():
+		frappe.throw(
+			_(
+				"You need full read access to all production source records without User Permission restrictions to generate Target Tracking data."
+			),
+			frappe.PermissionError,
+		)
+	asc_dates = _resolve_planned_dates(mode=mode, date=date, from_date=from_date, to_date=to_date)
+	from_d, to_d = asc_dates[0], asc_dates[-1]
+	today_d = getdate(today())
+	eligible_dates = [d for d in asc_dates if d <= today_d]
+	future_dates = [d for d in asc_dates if d > today_d]
+
+	defaults, specific = _load_saved_records(from_d, to_d)
+	generated_dates: list[str] = []
+	skipped_empty_dates: list[str] = []
+	written = 0
+	cleared_any = False
+
+	is_range_mode = cstr(mode).strip().lower() == "range" or len(asc_dates) > 1
+	if eligible_dates:
+		spans = _contiguous_date_spans(eligible_dates)
+		actuals, checking, style_details = _collect_actuals_for_spans(spans, include_details=True)
+		report_rows = build_report_rows(
+			list(reversed(eligible_dates)),
+			actuals,
+			checking,
+			defaults,
+			specific,
+			style_details=style_details,
+		)
+		rows_by_date: dict[str, list[dict]] = defaultdict(list)
+		for row in report_rows:
+			rows_by_date[row["date"]].append(row)
+
+		any_range_production = is_range_mode and any(_row_has_production_data(row) for row in report_rows)
+		rows_to_persist: list[dict] = []
+		for current_date in eligible_dates:
+			date_str = str(current_date)
+			date_rows = rows_by_date.get(date_str, [])
+			if any_range_production or any(_row_has_production_data(row) for row in date_rows):
+				rows_to_persist.extend(date_rows)
+				generated_dates.append(date_str)
+			else:
+				skipped_empty_dates.append(date_str)
+				if _clear_empty_generated_date(date_str, defaults):
+					cleared_any = True
+
+		if rows_to_persist:
+			written = _persist_snapshot_rows(rows_to_persist, defaults, ignore_permissions=False)
+		if rows_to_persist or cleared_any:
+			_expire_range_report_jobs()
+
+	skipped_future_dates = [str(d) for d in future_dates]
+	payload = _build_planned_targets_payload(asc_dates, defaults, specific)
+	payload["generated_count"] = written
+	payload["generated_dates"] = generated_dates
+	payload["skipped_future_dates"] = skipped_future_dates
+	payload["skipped_empty_dates"] = skipped_empty_dates
+	payload["message"] = _format_generate_summary(
+		generated_dates=generated_dates,
+		skipped_future_dates=skipped_future_dates,
+		skipped_empty_dates=skipped_empty_dates,
+	)
+	return payload
 
 
 def _cleanup_legacy_style_records(
@@ -1669,7 +2059,13 @@ def _apply_upsert_to_existing(
 			doc.reason = legacy_reason
 	if update_reason:
 		doc.reason = cstr(reason).strip()
-	if not cint(doc.has_planned_target) and not cstr(doc.reason).strip() and not doc.snapshot_synced_on:
+	has_actual_data = bool(
+		doc.snapshot_synced_on
+		or flt(doc.achieved_target) > 0
+		or cint(doc.has_checking_op)
+		or cstr(doc.styles_list).strip()
+	)
+	if not cint(doc.has_planned_target) and not cstr(doc.reason).strip() and not has_actual_data:
 		if frappe.has_permission(DOCTYPE, "delete", doc=doc):
 			doc.delete()
 			return None

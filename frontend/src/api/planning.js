@@ -120,6 +120,10 @@ export function getTargetTrackingPlans(params) {
 	return callRead(`${TARGET_TRACKING_METHOD}.get_planned_targets`, params)
 }
 
+export function generateTargetTracking(params) {
+	return callMethod(`${TARGET_TRACKING_METHOD}.generate_target_tracking`, params)
+}
+
 export function saveTargetTrackingPlans(entries) {
 	return callMethod(`${TARGET_TRACKING_METHOD}.save_planned_targets`, { entries })
 }

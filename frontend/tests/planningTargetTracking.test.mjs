@@ -1,23 +1,30 @@
 import assert from "node:assert/strict"
+import { readFileSync } from "node:fs"
 import test from "node:test"
 
 import { planningReports } from "../src/departments/planning/reports/planningReportCatalog.js"
 import {
-	DEFAULT_SNAPSHOT_DAYS,
 	MAX_RANGE_DAYS,
 	TARGET_TRACKING_DEPARTMENTS,
 	achievedPctTone,
 	applyDayTargetsToAllDates,
 	applySavedTargetsToRows,
+	arePlannedDatesFuture,
+	computeReportMetrics,
 	computeTargetTrackingTotals,
 	defaultPlannedFilters,
 	defaultReportFilters,
 	formatAchievedPct,
+	formatReportSubtitle,
 	formatTargetDate,
 	groupPlannedRowsByDate,
+	hasAnyFuturePlannedDate,
 	hasStyleBreakdown,
 	isDefaultReportRange,
+	isFutureIsoDate,
 	isPartialDateRange,
+	mergeGeneratedPlannedRows,
+	plannedDayStatus,
 	rangeDayCount,
 	rowKey,
 	rowStylesList,
@@ -42,8 +49,7 @@ test("Target Tracking has exact 10 departments (Sewing Line 1..5, no Line 6)", (
 	])
 })
 
-test("default filters use stored 90-day view for Report and Today for Planned Target, with 30-day custom range cap", () => {
-	assert.equal(DEFAULT_SNAPSHOT_DAYS, 90)
+test("default filters use all stored records for Report and Today for Planned Target, with 30-day custom range cap", () => {
 	assert.equal(MAX_RANGE_DAYS, 30)
 
 	const rep = defaultReportFilters()
@@ -66,6 +72,152 @@ test("default filters use stored 90-day view for Report and Today for Planned Ta
 	assert.equal(planned.date, "2026-12-26")
 	assert.equal(validateTargetTrackingFilters(planned), "")
 	assert.equal(shiftIsoDate("2026-03-01", -1), "2026-02-28")
+})
+
+test("formatReportSubtitle reflects all stored records span without 90-day assumption", () => {
+	assert.equal(formatReportSubtitle({ mode: "default" }, []), "All Stored Records")
+	assert.equal(
+		formatReportSubtitle({ mode: "default" }, [{ date: "2026-12-29" }]),
+		"29-Dec-26",
+	)
+	assert.equal(
+		formatReportSubtitle({ mode: "default" }, [
+			{ date: "2026-12-29" },
+			{ date: "2024-05-01" },
+		]),
+		"29-Dec-26 – 01-May-24",
+	)
+	assert.equal(
+		formatReportSubtitle({ mode: "date", date: "2026-02-14" }, []),
+		"14-Feb-26",
+	)
+	assert.equal(
+		formatReportSubtitle({ mode: "range", from_date: "2026-02-01", to_date: "2026-02-14" }, []),
+		"14-Feb-26 – 01-Feb-26",
+	)
+})
+
+test("mergeGeneratedPlannedRows updates generated styles while preserving unsaved draft targets", () => {
+	const existing = [
+		{
+			target_date: "2026-12-29",
+			department: "Auto Cutting",
+			style: "",
+			styles: [],
+			planned_target: "15000",
+			_initialTarget: "",
+			_uid: "tt-1",
+		},
+		{
+			target_date: "2026-12-29",
+			department: "Finishing",
+			style: "",
+			styles: [],
+			planned_target: "",
+			_initialTarget: "",
+			_uid: "tt-2",
+		},
+	]
+	const generated = [
+		{
+			target_date: "2026-12-29",
+			department: "Auto Cutting",
+			style: "Tommy",
+			styles: ["Tommy"],
+			planned_target: null,
+			is_generated: true,
+		},
+		{
+			target_date: "2026-12-29",
+			department: "Finishing",
+			style: "Aishwarya, Lucy",
+			styles: ["Aishwarya", "Lucy"],
+			planned_target: 12000,
+			is_generated: true,
+		},
+	]
+
+	const merged = mergeGeneratedPlannedRows(existing, generated)
+	assert.equal(merged.dirty, true)
+	assert.equal(merged.rows[0].style, "Tommy")
+	assert.equal(merged.rows[0].planned_target, "15000")
+	assert.equal(merged.rows[0]._initialTarget, "")
+	assert.equal(merged.rows[0]._uid, "tt-1")
+	assert.equal(merged.rows[1].style, "Aishwarya, Lucy")
+	assert.equal(merged.rows[1].planned_target, 12000)
+	assert.equal(merged.rows[1]._initialTarget, "12000")
+
+	// When no drafts were edited, merged result stays clean.
+	const clean = mergeGeneratedPlannedRows([], generated)
+	assert.equal(clean.dirty, false)
+	assert.equal(clean.rows[0].planned_target, "")
+	assert.equal(clean.rows[1].planned_target, 12000)
+})
+
+test("TargetTrackingReport.vue exposes Generate button without Load Dates, uses Report Mode dropdowns, uses auto-expiring toast, omits KPI cards, and keeps 3 Planned Target columns", () => {
+	const source = readFileSync(
+		new URL("../src/departments/planning/reports/TargetTrackingReport.vue", import.meta.url),
+		"utf8",
+	)
+	assert.match(source, /label="Generate"/)
+	assert.match(source, /v-if="effectiveCanGenerate"/)
+	assert.match(source, /@submit\.prevent="submitPlannedFilters"/)
+	assert.match(source, /v-else\s+type="button"\s+label="Load Targets"/)
+	assert.match(source, /inactiveReport\.clear\(\)/)
+	assert.match(source, /hasDateMismatch/)
+	assert.match(source, /:disabled="targetsBusy"/)
+	assert.match(source, /:disabled="targetsSaving"/)
+	assert.match(source, /handlePlannedInputBlur/)
+	assert.match(source, /clearPlannedTable/)
+	assert.match(source, /the Planned Target table appears only after you click Generate\./)
+	assert.doesNotMatch(source, /allPlannedDatesFuture/)
+	assert.match(source, /if \(savedOk && hasDateMismatch\.value\)/)
+	assert.match(source, /@click="generatePlannedTargets"/)
+	assert.doesNotMatch(source, /label="Load Dates"/)
+	assert.doesNotMatch(source, /<template #metrics>/)
+	assert.match(source, /id="tt-report-mode"/)
+	assert.match(source, /id="tt-planned-mode"/)
+	assert.match(source, /useToast/)
+	assert.doesNotMatch(source, /Target Tracking Generated|Planned Target Ready/)
+	assert.match(source, /life:\s*severity === "success" \? 3000 : 5000/)
+	assert.doesNotMatch(source, /background:\s*#f0fdfa/i)
+	assert.match(source, /Open the Planned Target tab, select a date, and click Generate\./)
+	assert.doesNotMatch(source, /90\s*days|90-day|DEFAULT_SNAPSHOT_DAYS/i)
+	// Planned Target table columns remain unchanged: Department, Style, Planned Target.
+	const plannedTableMatch = /class="finishing-table report-table tt-planned-table">[\s\S]*?<thead>([\s\S]*?)<\/thead>/.exec(source)
+	assert.ok(plannedTableMatch)
+	const headers = [...plannedTableMatch[1].matchAll(/<th[^>]*>([^<]+)<\/th>/g)].map(m => m[1].trim())
+	assert.deepEqual(headers, ["Department", "Style", "Planned Target"])
+})
+
+test("future date detection, planned day status badges, and report KPI metrics work accurately", () => {
+	assert.equal(isFutureIsoDate("2026-12-30", "2026-12-29"), true)
+	assert.equal(isFutureIsoDate("2026-12-29", "2026-12-29"), false)
+	assert.equal(isFutureIsoDate("2026-12-28", "2026-12-29"), false)
+
+	assert.equal(arePlannedDatesFuture({ mode: "date", date: "2026-12-30" }, "2026-12-29"), true)
+	assert.equal(arePlannedDatesFuture({ mode: "date", date: "2026-12-29" }, "2026-12-29"), false)
+	assert.equal(arePlannedDatesFuture({ mode: "range", from_date: "2026-12-30", to_date: "2026-12-31" }, "2026-12-29"), true)
+	assert.equal(arePlannedDatesFuture({ mode: "range", from_date: "2026-12-29", to_date: "2026-12-31" }, "2026-12-29"), false)
+	assert.equal(hasAnyFuturePlannedDate({ mode: "range", from_date: "2026-12-29", to_date: "2026-12-31" }, "2026-12-29"), true)
+
+	assert.equal(plannedDayStatus("2026-12-30", [{ is_generated: false, planned_target: "" }], "2026-12-29").key, "future")
+	assert.equal(plannedDayStatus("2026-12-29", [{ is_generated: true, planned_target: "" }], "2026-12-29").key, "generated")
+	assert.equal(plannedDayStatus("2026-12-29", [{ is_generated: false, planned_target: 1000 }], "2026-12-29").key, "planned")
+	assert.equal(plannedDayStatus("2026-12-29", [{ is_generated: false, planned_target: "" }], "2026-12-29").key, "unconfigured")
+
+	const metrics = computeReportMetrics([
+		{ date: "2026-12-29", department: "Auto Cutting", planned_target: 1000, has_custom_target: true, achieved_target: 950, checking_op: null },
+		{ date: "2026-12-29", department: "Sewing Line 1", planned_target: 500, has_custom_target: true, achieved_target: 450, checking_op: 400 },
+		{ date: "2026-12-28", department: "Packing", planned_target: 0, has_custom_target: false, achieved_target: 100, checking_op: null },
+	])
+	assert.equal(metrics.datesCount, 2)
+	assert.equal(metrics.configuredCount, 2)
+	assert.equal(metrics.totalRows, 3)
+	assert.equal(metrics.totals.planned_target, 1500)
+	assert.equal(metrics.totals.achieved_target, 1500)
+	assert.equal(metrics.totals.checking_op, 400)
+	assert.equal(metrics.totals.achieved_pct, 100)
 })
 
 test("filter validation enforces single date and at most 30 days for custom date range", () => {
@@ -147,14 +299,14 @@ test("applyDayTargetsToAllDates copies first day whole department targets across
 	assert.equal(groupPlannedRowsByDate(copied).length, 2)
 })
 
-test("Target Tracking is registered in Planning report catalog with canWrite prop", () => {
+test("Target Tracking is registered in Planning report catalog with canWrite and canGenerate props", () => {
 	const reports = planningReports({
-		production: { target_tracking: { can_read: true, can_write: true } },
+		production: { target_tracking: { can_read: true, can_write: true, can_generate: false } },
 	})
 	assert.equal(reports.length, 1)
 	assert.equal(reports[0].value, "target-tracking")
 	assert.equal(reports[0].label, "Target Tracking")
 	assert.equal(reports[0].group, "Production / WIP")
-	assert.deepEqual(reports[0].props, { canWrite: true })
+	assert.deepEqual(reports[0].props, { canWrite: true, canGenerate: false })
 	assert.ok(reports[0].component)
 })

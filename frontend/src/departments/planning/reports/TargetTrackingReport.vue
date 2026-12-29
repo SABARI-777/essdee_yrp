@@ -37,7 +37,8 @@
 				:has-results="displayRows.length > 0"
 				:status-only="statusOnly"
 				hide-generate
-				empty-title="No rows for the selected date."
+				empty-title="No target tracking records found."
+				empty-description="Open the Planned Target tab, select a date, and click Generate."
 				copyable
 				printable
 				:print-subtitle="printSubtitle"
@@ -85,7 +86,15 @@
 					<div>
 						<p>{{ reportHeadingEyebrow }}</p>
 						<h3>{{ printSubtitle }}</h3>
-						<span>10 departments per date · Hover Achieved Target Line OP for style &amp; attribute breakdown</span>
+						<div class="tt-results-meta">
+							<span class="tt-legend" aria-label="Department groups">
+								<span><i class="tt-dept-dot tt-dept-dot--cutting" aria-hidden="true" />Cutting</span>
+								<span><i class="tt-dept-dot tt-dept-dot--finishing" aria-hidden="true" />Finishing</span>
+								<span><i class="tt-dept-dot tt-dept-dot--packing" aria-hidden="true" />Packing</span>
+								<span><i class="tt-dept-dot tt-dept-dot--sewing" aria-hidden="true" />Sewing</span>
+							</span>
+							<span class="tt-results-tip">Hover Achieved Line OP for style &amp; attribute breakdown</span>
+						</div>
 					</div>
 					<div class="tt-results-heading__controls" data-export-ignore data-capture-hide>
 						<label class="tt-inline-filter">
@@ -99,6 +108,17 @@
 							<span class="erp-field-label">Style / Reason</span>
 							<InputText v-model="searchText" size="small" placeholder="Filter style or reason…" />
 						</label>
+						<Button
+							v-if="departmentFilter || searchText"
+							type="button"
+							label="Clear"
+							icon="pi pi-times"
+							severity="secondary"
+							text
+							size="small"
+							class="tt-inline-clear"
+							@click="clearInlineFilters"
+						/>
 						<span class="tt-row-badge"><b>{{ filteredRows.length.toLocaleString() }}</b> rows</span>
 					</div>
 				</header>
@@ -317,7 +337,7 @@
 		</Teleport>
 
 		<section v-show="activeTab === 'targets'" class="erp-card tt-planned" role="tabpanel" aria-label="Planned Target Entry">
-			<form class="tt-planned__filters" @submit.prevent="loadPlannedTargets">
+			<form class="tt-planned__filters" @submit.prevent="submitPlannedFilters">
 				<div class="tt-planned__filter-grid">
 					<div class="common-field">
 						<label for="tt-planned-mode" class="erp-field-label">Report Mode</label>
@@ -325,29 +345,40 @@
 							id="tt-planned-mode"
 							class="erp-native-select"
 							:value="plannedFilters.mode"
-							:disabled="targetsLoading || targetsSaving"
+							:disabled="targetsBusy"
 							@change="setPlannedMode($event.target.value)"
 						>
 							<option value="date">Single Date</option>
 							<option value="range">Date Range</option>
 						</select>
 					</div>
-					<DateField v-if="plannedFilters.mode === 'date'" v-model="plannedFilters.date" class="tt-filter-field" label="Date" required />
+					<DateField v-if="plannedFilters.mode === 'date'" v-model="plannedFilters.date" class="tt-filter-field" label="Date" required :disabled="targetsBusy" />
 					<template v-else>
-						<DateField v-model="plannedFilters.from_date" class="tt-filter-field" label="From Date" required />
-						<DateField v-model="plannedFilters.to_date" class="tt-filter-field" label="To Date" required />
+						<DateField v-model="plannedFilters.from_date" class="tt-filter-field" label="From Date" required :disabled="targetsBusy" />
+						<DateField v-model="plannedFilters.to_date" class="tt-filter-field" label="To Date" required :disabled="targetsBusy" />
 					</template>
 				</div>
 				<div class="tt-planned__commands erp-command-bar">
 					<Button
-						type="submit"
-						label="Load Dates"
-						icon="pi pi-refresh"
-						severity="secondary"
-						outlined
-						class="erp-action-button"
+						v-if="effectiveCanGenerate"
+						type="button"
+						label="Generate"
+						icon="pi pi-play"
+						class="erp-action-button erp-action-button--primary"
+						:loading="targetsGenerating"
+						:disabled="Boolean(plannedValidationError) || hasDateMismatch || targetsBusy"
+						:title="hasDateMismatch ? 'Save or discard your unsaved Planned Target changes before generating for a new date.' : 'Fetch production data and open the Planned Target table for the selected date(s)'"
+						@click="generatePlannedTargets"
+					/>
+					<Button
+						v-else
+						type="button"
+						label="Load Targets"
+						icon="pi pi-folder-open"
+						class="erp-action-button erp-action-button--primary"
 						:loading="targetsLoading"
-						:disabled="Boolean(plannedValidationError) || targetsSaving"
+						:disabled="Boolean(plannedValidationError) || hasDateMismatch || targetsBusy"
+						@click="loadPlannedTargets"
 					/>
 					<Button
 						v-if="effectiveCanWrite && plannedDateGroups.length > 1"
@@ -357,8 +388,19 @@
 						severity="secondary"
 						outlined
 						class="erp-action-button"
-						:disabled="targetsLoading || targetsSaving"
+						:disabled="targetsBusy"
 						@click="copyFirstDayToAll"
+					/>
+					<Button
+						v-if="effectiveCanWrite && targetsDirty"
+						type="button"
+						label="Discard"
+						icon="pi pi-undo"
+						severity="secondary"
+						outlined
+						class="erp-action-button"
+						:disabled="targetsBusy"
+						@click="discardPlannedEdits"
 					/>
 					<Button
 						v-if="effectiveCanWrite"
@@ -367,7 +409,7 @@
 						icon="pi pi-save"
 						class="erp-action-button erp-action-button--primary"
 						:loading="targetsSaving"
-						:disabled="targetsLoading || !plannedRows.length || !targetsDirty"
+						:disabled="targetsLoading || targetsGenerating || !plannedRows.length || !targetsDirty"
 						@click="savePlanned"
 					/>
 				</div>
@@ -380,11 +422,24 @@
 				<Message v-if="targetsError" severity="error" :closable="false" class="tt-planned__msg">
 					{{ targetsError }}
 				</Message>
-				<Message v-if="targetsSavedMessage" severity="success" :closable="false" class="tt-planned__msg">
-					{{ targetsSavedMessage }}
-				</Message>
+				<div v-if="hasDateMismatch && (targetsDirty || !plannedValidationError)" class="tt-dirty-banner" role="status">
+					<div>
+						<i class="pi pi-exclamation-circle" aria-hidden="true" />
+						<span v-if="targetsDirty">You have unsaved Planned Target changes from the previous date selection. Save them or discard to switch.</span>
+						<span v-else>Date selection changed. Clear the previous table and click {{ effectiveCanGenerate ? "Generate" : "Load Targets" }} for the newly selected date.</span>
+					</div>
+					<Button
+						type="button"
+						:label="targetsDirty ? 'Discard & Clear' : 'Clear Table'"
+						size="small"
+						severity="secondary"
+						outlined
+						:disabled="targetsBusy"
+						@click="discardPlannedEdits"
+					/>
+				</div>
 
-				<div v-if="targetsLoading" class="tt-planned__loading" aria-live="polite">
+				<div v-if="targetsLoading || targetsGenerating" class="tt-planned__loading" aria-live="polite">
 					<Skeleton width="100%" height="56px" border-radius="10px" />
 					<Skeleton width="100%" height="240px" border-radius="10px" />
 				</div>
@@ -392,20 +447,30 @@
 				<div v-else-if="!plannedDateGroups.length" class="erp-empty-state tt-planned__empty">
 					<div>
 						<i class="pi pi-calendar" aria-hidden="true" />
-						<strong>Select a date or range (up to {{ MAX_RANGE_DAYS }} days)</strong>
-						<span>Choose dates above and click Load Dates to enter whole Planned Targets for all 10 departments.</span>
+						<strong>Select a date or range (up to {{ MAX_RANGE_DAYS }} days) and click {{ effectiveCanGenerate ? "Generate" : "Load Targets" }}</strong>
+						<span v-if="effectiveCanGenerate">Production data is fetched and the Planned Target table appears only after you click Generate.</span>
+						<span v-else>Click Load Targets to {{ effectiveCanWrite ? "view and edit" : "view" }} Planned Targets for the selected date(s).</span>
 					</div>
 				</div>
 
 				<div v-else class="tt-planned__days">
 					<section v-for="group in plannedDateGroups" :key="group.date" class="tt-day-card">
 						<header class="tt-day-card__header">
-							<div class="tt-day-card__date">
-								<span>{{ dateBadgeParts(group.date).day }}</span>
-								<div>
-									<p>{{ dateBadgeParts(group.date).month }}</p>
-									<h3>{{ dateBadgeParts(group.date).year }}</h3>
+							<div class="tt-day-card__identity">
+								<div class="tt-day-card__date">
+									<span>{{ dateBadgeParts(group.date).day }}</span>
+									<div>
+										<p>{{ dateBadgeParts(group.date).month }}</p>
+										<h3>{{ dateBadgeParts(group.date).year }}</h3>
+									</div>
 								</div>
+								<span
+									class="tt-day-status"
+									:class="`tt-day-status--${dayStatus(group).tone}`"
+								>
+									<i :class="['pi', dayStatus(group).icon]" aria-hidden="true" />
+									{{ dayStatus(group).label }}
+								</span>
 							</div>
 							<div class="tt-day-card__counts">
 								<span><small>Configured</small><b>{{ configuredCount(group.rows) }} / {{ group.rows.length }}</b></span>
@@ -444,9 +509,12 @@
 												min="0"
 												step="any"
 												class="tt-number-input"
+												:class="{ 'is-modified': isPlannedEntryModified(entry) }"
+												:disabled="targetsSaving"
 												:aria-label="`Planned Target for ${entry.target_date} ${entry.department}`"
 												placeholder="0"
 												@input="markTargetsDirty"
+												@blur="handlePlannedInputBlur"
 											/>
 											<span v-else class="tt-num">{{ formatTargetNumber(entry.planned_target, { blankWhenNull: true }) }}</span>
 										</td>
@@ -466,9 +534,11 @@ import Button from "primevue/button"
 import InputText from "primevue/inputtext"
 import Message from "primevue/message"
 import Skeleton from "primevue/skeleton"
+import { useToast } from "primevue/usetoast"
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from "vue"
 
 import {
+	generateTargetTracking,
 	getTargetTrackingPlans,
 	saveTargetTrackingPlans,
 	saveTargetTrackingReason,
@@ -480,7 +550,6 @@ import ReportShell from "../../../components/reports/ReportShell.vue"
 import { todayIso } from "../../../components/reports/reportUtils.js"
 import { useWebReport } from "../../../composables/useWebReport.js"
 import {
-	DEFAULT_SNAPSHOT_DAYS,
 	MAX_RANGE_DAYS,
 	TARGET_TRACKING_DEPARTMENTS,
 	achievedPctTone,
@@ -490,23 +559,27 @@ import {
 	defaultPlannedFilters,
 	defaultReportFilters,
 	formatAchievedPct,
+	formatReportSubtitle,
 	formatTargetDate,
 	formatTargetNumber,
 	groupPlannedRowsByDate,
 	hasStyleBreakdown,
-	isDefaultReportRange,
 	isPartialDateRange,
+	mergeGeneratedPlannedRows,
+	normalizeTargetDraft,
+	plannedDayStatus,
 	rowKey,
 	rowStylesList,
 	sameReportRequest,
-	shiftIsoDate,
 	validateTargetTrackingFilters,
 } from "./targetTracking.js"
 
 const props = defineProps({
 	canWrite: { type: Boolean, default: false },
+	canGenerate: { type: Boolean, default: null },
 })
 
+const toast = useToast()
 const activeTab = ref("report")
 const reportFilters = reactive(defaultReportFilters())
 const plannedFilters = reactive(defaultPlannedFilters(todayIso()))
@@ -539,7 +612,13 @@ const reportValidationError = computed(() => validateTargetTrackingFilters(repor
 const plannedValidationError = computed(() => validateTargetTrackingFilters(plannedFilters))
 
 const serverCanWrite = ref(null)
+const serverCanGenerate = ref(null)
 const effectiveCanWrite = computed(() => (serverCanWrite.value !== null ? serverCanWrite.value : props.canWrite))
+const effectiveCanGenerate = computed(() => {
+	if (serverCanGenerate.value !== null) return serverCanGenerate.value
+	if (props.canGenerate !== null) return props.canGenerate
+	return effectiveCanWrite.value
+})
 
 const displayRows = ref([])
 const reasonDrafts = reactive({})
@@ -733,21 +812,10 @@ const reportHeadingEyebrow = computed(() => {
 	const req = displayedRequest.value
 	if (req?.mode === "range") return "Date range target tracking"
 	if (req?.mode === "date" && req.date) return "Daily target tracking"
-	return "Last 90 days target tracking"
+	return "All stored target tracking records"
 })
 
-const printSubtitle = computed(() => {
-	const req = displayedRequest.value
-	if (req?.mode === "range" && req.from_date && req.to_date) {
-		return `${formatTargetDate(req.to_date)} – ${formatTargetDate(req.from_date)}`
-	}
-	if (req?.mode === "date" && req.date) {
-		return formatTargetDate(req.date)
-	}
-	const today = todayIso()
-	const oldest = shiftIsoDate(today, -(DEFAULT_SNAPSHOT_DAYS - 1))
-	return `${formatTargetDate(today)} – ${formatTargetDate(oldest)}`
-})
+const printSubtitle = computed(() => formatReportSubtitle(displayedRequest.value, displayRows.value))
 
 const filteredRows = computed(() => {
 	const dept = departmentFilter.value
@@ -777,6 +845,11 @@ const alternateDates = computed(() => {
 	return alt
 })
 const filteredTotals = computed(() => computeTargetTrackingTotals(filteredRows.value))
+
+function clearInlineFilters() {
+	departmentFilter.value = ""
+	searchText.value = ""
+}
 
 function pctCellClass(value) {
 	const tone = achievedPctTone(value)
@@ -1022,35 +1095,98 @@ let nextRowUid = 1
 let plannedLoadSeq = 0
 const plannedRows = ref([])
 const targetsLoading = ref(false)
+const targetsGenerating = ref(false)
 const targetsSaving = ref(false)
 const targetsDirty = ref(false)
 const targetsError = ref("")
-const targetsSavedMessage = ref("")
 const lastLoadedPlannedSig = ref("")
+const targetsBusy = computed(() => targetsLoading.value || targetsGenerating.value || targetsSaving.value)
 const plannedDateGroups = computed(() => groupPlannedRowsByDate(plannedRows.value))
+const hasDateMismatch = computed(() =>
+	Boolean(plannedRows.value.length && lastLoadedPlannedSig.value && plannedFilterSignature() !== lastLoadedPlannedSig.value)
+)
 
-function normalizeTargetDraft(value) {
-	if (value === null || value === undefined || value === "") return ""
-	return String(value)
+function showTargetsToast(detail, severity = "success", summary = "Target Tracking") {
+	toast.add({
+		severity,
+		summary,
+		detail,
+		life: severity === "success" ? 3000 : 5000,
+	})
+}
+
+function dayStatus(group) {
+	return plannedDayStatus(group.date, group.rows, todayIso())
+}
+
+function isPlannedEntryModified(entry) {
+	return normalizeTargetDraft(entry.planned_target) !== entry._initialTarget
 }
 
 function markTargetsDirty() {
-	targetsDirty.value = true
-	targetsSavedMessage.value = ""
+	targetsDirty.value = plannedRows.value.some(isPlannedEntryModified)
 	targetsError.value = ""
+}
+
+function clearPlannedTable() {
+	plannedLoadSeq += 1
+	plannedRows.value = []
+	lastLoadedPlannedSig.value = ""
+	targetsDirty.value = false
+	targetsError.value = ""
+}
+
+function handlePlannedInputBlur() {
+	if (!targetsDirty.value && hasDateMismatch.value && !targetsBusy.value) {
+		clearPlannedTable()
+	}
+}
+
+function discardPlannedEdits() {
+	if (targetsBusy.value) return
+	targetsError.value = ""
+	targetsDirty.value = false
+	if (hasDateMismatch.value) {
+		clearPlannedTable()
+		return
+	}
+	for (const row of plannedRows.value) {
+		row.planned_target = row._initialTarget === "" ? "" : Number(row._initialTarget)
+	}
+}
+
+function refreshTargetTrackingReport() {
+	if (reportValidationError.value || isPartialDateRange(reportFilters)) {
+		if (rangeReport.state.value !== "idle") rangeReport.clear()
+		if (singleReport.activeFilters.value && !reportValidationError.value) {
+			activeChannel.value = "single"
+			return singleReport.generate(singleReport.activeFilters.value, { refresh: true })
+		}
+		if (singleReport.state.value !== "idle") singleReport.clear()
+		return
+	}
+	const nextReq = reportRequestFilters()
+	const nextChannel = nextReq.mode === "range" ? "range" : "single"
+	const inactiveReport = nextChannel === "range" ? singleReport : rangeReport
+	if (inactiveReport.state.value !== "idle") inactiveReport.clear()
+	activeChannel.value = nextChannel
+	const targetReport = nextChannel === "range" ? rangeReport : singleReport
+	return targetReport.generate(nextReq, { refresh: true })
+}
+
+function submitPlannedFilters() {
+	if (effectiveCanGenerate.value) {
+		return generatePlannedTargets()
+	}
+	return loadPlannedTargets()
 }
 
 function openPlannedTargetTab() {
 	activeTab.value = "targets"
-	if (plannedValidationError.value) return
-	const currentSig = plannedFilterSignature()
-	if (lastLoadedPlannedSig.value !== currentSig && !targetsDirty.value) {
-		loadPlannedTargets()
-	}
 }
 
 function setPlannedMode(mode) {
-	if (plannedFilters.mode === mode) return
+	if (targetsBusy.value || plannedFilters.mode === mode) return
 	plannedFilters.mode = mode
 	if (mode === "range") {
 		if (!plannedFilters.from_date) plannedFilters.from_date = plannedFilters.date || todayIso()
@@ -1063,28 +1199,23 @@ function setPlannedMode(mode) {
 watch(
 	() => [plannedFilters.mode, plannedFilters.date, plannedFilters.from_date, plannedFilters.to_date],
 	() => {
-		targetsSavedMessage.value = ""
 		targetsError.value = ""
-		if (activeTab.value !== "targets") return
-		if (plannedValidationError.value) {
-			// Keep existing plannedRows and unsaved edits intact while showing the validation error.
-			return
-		}
-		if (!targetsDirty.value) loadPlannedTargets()
+		// Never auto-load a table when date/range changes — clear the previous table until the user clicks Generate.
+		if (!targetsDirty.value) clearPlannedTable()
 	},
 )
 
 async function loadPlannedTargets() {
-	if (plannedValidationError.value) return
+	if (targetsBusy.value || plannedValidationError.value || hasDateMismatch.value) return
 	const seq = ++plannedLoadSeq
 	const reqSig = plannedFilterSignature()
 	targetsLoading.value = true
 	targetsError.value = ""
-	targetsSavedMessage.value = ""
 	try {
 		const response = await getTargetTrackingPlans(plannedRequestFilters())
 		if (seq !== plannedLoadSeq) return
 		serverCanWrite.value = Boolean(response?.can_write)
+		serverCanGenerate.value = response?.can_generate !== undefined ? Boolean(response.can_generate) : Boolean(response?.can_write)
 		plannedRows.value = (response?.rows || []).map(row => {
 			const normalized = row.planned_target === null || row.planned_target === undefined ? "" : row.planned_target
 			return {
@@ -1104,6 +1235,38 @@ async function loadPlannedTargets() {
 	}
 }
 
+async function generatePlannedTargets() {
+	if (targetsBusy.value || !effectiveCanGenerate.value) return
+	if (plannedValidationError.value || hasDateMismatch.value) return
+	const seq = ++plannedLoadSeq
+	const reqFilters = plannedRequestFilters()
+	const reqSig = plannedFilterSignature()
+	targetsGenerating.value = true
+	targetsError.value = ""
+	try {
+		const response = await generateTargetTracking(reqFilters)
+		if (seq !== plannedLoadSeq) return
+		serverCanWrite.value = Boolean(response?.can_write)
+		serverCanGenerate.value = response?.can_generate !== undefined ? Boolean(response.can_generate) : Boolean(response?.can_write)
+		const merged = mergeGeneratedPlannedRows(plannedRows.value, response?.rows || [], {
+			makeUid: () => `tt-${nextRowUid++}`,
+		})
+		plannedRows.value = merged.rows
+		targetsDirty.value = merged.dirty
+		lastLoadedPlannedSig.value = reqSig
+		const generatedCount = Number(response?.generated_count || 0)
+		const skippedEmpty = response?.skipped_empty_dates || []
+		if (generatedCount > 0 || skippedEmpty.length > 0) {
+			refreshTargetTrackingReport()
+		}
+	} catch (reason) {
+		if (seq !== plannedLoadSeq) return
+		targetsError.value = reason?.message || "Could not generate target tracking data."
+	} finally {
+		if (seq === plannedLoadSeq) targetsGenerating.value = false
+	}
+}
+
 function copyFirstDayToAll() {
 	const firstDate = plannedDateGroups.value[0]?.date
 	if (!firstDate) return
@@ -1112,9 +1275,8 @@ function copyFirstDayToAll() {
 }
 
 async function savePlanned() {
-	if (targetsSaving.value || !effectiveCanWrite.value) return
+	if (targetsBusy.value || !effectiveCanWrite.value) return
 	targetsError.value = ""
-	targetsSavedMessage.value = ""
 
 	const payload = []
 	const seen = new Set()
@@ -1141,9 +1303,13 @@ async function savePlanned() {
 
 	if (!payload.length) {
 		targetsDirty.value = false
+		if (hasDateMismatch.value) {
+			clearPlannedTable()
+		}
 		return
 	}
 
+	let savedOk = false
 	targetsSaving.value = true
 	try {
 		await saveTargetTrackingPlans(payload)
@@ -1151,15 +1317,26 @@ async function savePlanned() {
 			row._initialTarget = normalizeTargetDraft(row.planned_target)
 		}
 		targetsDirty.value = false
-		targetsSavedMessage.value = "Planned targets saved."
-		patchReportSourceTargets(payload)
-		if (displayRows.value.length) {
+		savedOk = true
+		showTargetsToast("Planned targets saved.", "success", "Saved")
+		const existingKeys = new Set(displayRows.value.map(row => rowKey(row)))
+		const clearedAny = payload.some(entry => entry.planned_target === null)
+		const allPresentInReport = !clearedAny
+			&& displayRows.value.length > 0
+			&& payload.every(entry => existingKeys.has(`${entry.target_date}|${entry.department}`))
+		if (allPresentInReport) {
+			patchReportSourceTargets(payload)
 			displayRows.value = applySavedTargetsToRows(displayRows.value, payload)
+		} else {
+			refreshTargetTrackingReport()
 		}
 	} catch (reason) {
 		targetsError.value = reason?.message || "Could not save planned targets."
 	} finally {
 		targetsSaving.value = false
+	}
+	if (savedOk && hasDateMismatch.value) {
+		clearPlannedTable()
 	}
 }
 </script>
@@ -1242,9 +1419,29 @@ async function savePlanned() {
 	font-size: 15px;
 }
 
-.tt-results-heading > div > span {
-	display: block;
-	margin-top: 2px;
+.tt-results-meta {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 8px 14px;
+	margin-top: 4px;
+}
+
+.tt-legend {
+	display: inline-flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 10px;
+	color: var(--erp-text-muted);
+	font-size: var(--erp-font-size-caption);
+}
+
+.tt-legend > span {
+	display: inline-flex;
+	align-items: center;
+}
+
+.tt-results-tip {
 	color: var(--erp-text-muted);
 	font-size: var(--erp-font-size-caption);
 }
@@ -1260,6 +1457,10 @@ async function savePlanned() {
 	display: grid;
 	gap: 4px;
 	min-width: 170px;
+}
+
+.tt-inline-clear {
+	min-height: 32px;
 }
 
 .tt-row-badge {
@@ -1290,6 +1491,11 @@ async function savePlanned() {
 	z-index: 2;
 	background: var(--erp-surface-muted);
 	white-space: nowrap;
+}
+
+.tt-table tbody tr:not(.report-total-row):hover > td:not(.tt-pct--pass):not(.tt-pct--fail),
+.tt-planned-table tbody tr:hover > td {
+	background: rgba(15, 118, 110, 0.045);
 }
 
 .tt-row--date-start > td {
@@ -1481,6 +1687,79 @@ async function savePlanned() {
 	margin: 0;
 }
 
+.tt-dirty-banner {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	justify-content: space-between;
+	gap: 10px 14px;
+	padding: 10px 14px;
+	border: 1px solid var(--erp-attention-border);
+	border-radius: var(--erp-control-radius);
+	background: var(--erp-attention-soft);
+	color: var(--erp-attention-text);
+	font-size: var(--erp-font-size-caption);
+}
+
+.tt-dirty-banner > div {
+	display: inline-flex;
+	align-items: center;
+	gap: 8px;
+}
+
+.tt-day-card__identity {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 10px 12px;
+}
+
+.tt-day-status {
+	display: inline-flex;
+	align-items: center;
+	gap: 5px;
+	padding: 3px 9px;
+	border-radius: 999px;
+	border: 1px solid var(--erp-border);
+	font-size: 11px;
+	font-weight: 700;
+	letter-spacing: 0.02em;
+}
+
+.tt-day-status i {
+	font-size: 11px;
+}
+
+.tt-day-status--success {
+	border-color: var(--erp-success);
+	background: var(--erp-success-soft);
+	color: var(--erp-success-text, var(--erp-success));
+}
+
+.tt-day-status--info {
+	border-color: var(--erp-info);
+	background: var(--erp-info-soft);
+	color: var(--erp-info);
+}
+
+.tt-day-status--warn {
+	border-color: var(--erp-attention-border);
+	background: var(--erp-attention-soft);
+	color: var(--erp-attention-text);
+}
+
+.tt-day-status--muted {
+	border-color: var(--erp-border);
+	background: var(--erp-surface);
+	color: var(--erp-text-muted);
+}
+
+.tt-number-input.is-modified {
+	border-color: var(--erp-accent);
+	background: var(--erp-accent-soft);
+	color: var(--erp-text);
+}
+
 .tt-range-hint {
 	margin: 0 0 var(--erp-space-2);
 }
@@ -1530,7 +1809,7 @@ async function savePlanned() {
 	height: 38px;
 	border-radius: var(--erp-control-radius);
 	background: var(--erp-accent);
-	color: #fff;
+	color: var(--erp-on-accent);
 	font-size: 15px;
 	font-weight: 800;
 	place-items: center;
@@ -1579,8 +1858,8 @@ async function savePlanned() {
 }
 
 .tt-day-card__total {
-	border-color: #cae6d7 !important;
-	background: var(--erp-mint) !important;
+	border-color: var(--erp-accent-border, var(--erp-accent)) !important;
+	background: var(--erp-accent-soft) !important;
 }
 
 .tt-day-card__total b {

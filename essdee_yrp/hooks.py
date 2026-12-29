@@ -580,16 +580,16 @@ doc_events = {
 		"before_validate": "essdee_yrp.time_and_action.work_station.validate_default_action_work_station",
 	},
 	"SD YRP Cutting Plan": {
-		"on_update": "essdee_yrp.planning.reports.target_tracking.invalidate_target_tracking_snapshot",
+		"on_update": "essdee_yrp.planning.reports.target_tracking.refresh_generated_target_tracking_on_source_change",
 		"on_update_after_submit": [
 			"essdee_yrp.time_and_action.cutting_dates.on_update_after_submit",
-			"essdee_yrp.planning.reports.target_tracking.invalidate_target_tracking_snapshot",
+			"essdee_yrp.planning.reports.target_tracking.refresh_generated_target_tracking_on_source_change",
 		],
 		"on_cancel": "essdee_yrp.time_and_action.cutting_dates.on_cancel",
 	},
 	"SD YRP Cutting Order": {
-		"on_update": "essdee_yrp.planning.reports.target_tracking.invalidate_target_tracking_snapshot",
-		"on_update_after_submit": "essdee_yrp.planning.reports.target_tracking.invalidate_target_tracking_snapshot",
+		"on_update": "essdee_yrp.planning.reports.target_tracking.refresh_generated_target_tracking_on_source_change",
+		"on_update_after_submit": "essdee_yrp.planning.reports.target_tracking.refresh_generated_target_tracking_on_source_change",
 	},
 	"Purchase Order": {
 		"onload": [
@@ -713,7 +713,7 @@ doc_events = {
 			"essdee_yrp.work_order_piece_tracking.on_delivery_challan_submit",
 			"essdee_yrp.finishing.delivery_challan.on_submit",
 			"essdee_yrp.delivery_challan_hooks.sync_cutting_plan_received_cloth",
-			"essdee_yrp.planning.reports.target_tracking.invalidate_target_tracking_snapshot",
+			"essdee_yrp.planning.reports.target_tracking.refresh_generated_target_tracking_on_source_change",
 		],
 		"on_cancel": [
 			"essdee_yrp.secondary_uom.ledger.cancel_on_cancel",
@@ -722,7 +722,7 @@ doc_events = {
 			"essdee_yrp.finishing.delivery_challan.on_cancel",
 			"essdee_yrp.delivery_challan_hooks.sync_cutting_plan_received_cloth",
 			"essdee_yrp.essdee_yrp.doctype.sd_yrp_cutting_bulk_lay_sheets.sd_yrp_cutting_bulk_lay_sheets.refresh_linked_bulk_status",
-			"essdee_yrp.planning.reports.target_tracking.invalidate_target_tracking_snapshot",
+			"essdee_yrp.planning.reports.target_tracking.refresh_generated_target_tracking_on_source_change",
 		],
 	},
 	"Purchase Invoice": {
@@ -763,7 +763,7 @@ doc_events = {
 			"essdee_yrp.work_order_piece_tracking.on_goods_received_note_submit",
 			"essdee_yrp.time_and_action.work_order_dates.on_goods_received_note_submit",
 			"essdee_yrp.essdee_yrp.doctype.sd_yrp_grn_rework_item.sd_yrp_grn_rework_item.sync_grn_rework",
-			"essdee_yrp.planning.reports.target_tracking.invalidate_target_tracking_snapshot",
+			"essdee_yrp.planning.reports.target_tracking.refresh_generated_target_tracking_on_source_change",
 		],
 		"on_cancel": [
 			"essdee_yrp.secondary_uom.ledger.cancel_on_cancel",
@@ -774,7 +774,7 @@ doc_events = {
 			"essdee_yrp.work_order_piece_tracking.on_goods_received_note_cancel",
 			"essdee_yrp.time_and_action.work_order_dates.on_goods_received_note_cancel",
 			"essdee_yrp.essdee_yrp.doctype.sd_yrp_grn_rework_item.sd_yrp_grn_rework_item.on_grn_cancel",
-			"essdee_yrp.planning.reports.target_tracking.invalidate_target_tracking_snapshot",
+			"essdee_yrp.planning.reports.target_tracking.refresh_generated_target_tracking_on_source_change",
 		],
 	},
 	# A Stock Entry created by the cross-bench GRN transfer (source_grn set) may be
@@ -833,13 +833,13 @@ doc_events = {
 		],
 	},
 	"SD YRP Cutting LaySheet": {
-		"on_update": "essdee_yrp.planning.reports.target_tracking.invalidate_target_tracking_snapshot",
-		"on_cancel": "essdee_yrp.planning.reports.target_tracking.invalidate_target_tracking_snapshot",
-		"on_trash": "essdee_yrp.planning.reports.target_tracking.invalidate_target_tracking_snapshot",
+		"on_update": "essdee_yrp.planning.reports.target_tracking.refresh_generated_target_tracking_on_source_change",
+		"on_cancel": "essdee_yrp.planning.reports.target_tracking.refresh_generated_target_tracking_on_source_change",
+		"after_delete": "essdee_yrp.planning.reports.target_tracking.refresh_generated_target_tracking_on_source_change",
 	},
 	"SD YRP Sewing Plan Entry Detail": {
-		"on_update": "essdee_yrp.planning.reports.target_tracking.invalidate_target_tracking_snapshot",
-		"on_trash": "essdee_yrp.planning.reports.target_tracking.invalidate_target_tracking_snapshot",
+		"on_update": "essdee_yrp.planning.reports.target_tracking.refresh_generated_target_tracking_on_source_change",
+		"after_delete": "essdee_yrp.planning.reports.target_tracking.refresh_generated_target_tracking_on_source_change",
 	},
 }
 
@@ -865,7 +865,6 @@ scheduler_events = {
 	"cron": {
 		"0 0 * * *": [
 			"essdee_yrp.finishing.closure.auto_close_audited_finishing_plans_after_30_days",
-			"essdee_yrp.planning.reports.target_tracking.sync_daily_target_tracking_snapshots",
 		],
 	},
 	# 	"all": [

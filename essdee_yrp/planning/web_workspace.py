@@ -55,6 +55,7 @@ def _reports_section(sewing_sections, finishing_sections):
 			entry = {"label": _(label), "can_read": True}
 			if key == "target_tracking":
 				entry["can_write"] = target_tracking.can_write()
+				entry["can_generate"] = target_tracking.can_generate()
 			production[key] = entry
 	if cutting_reports.get_report_permissions()["multi-ccr"]:
 		production["multi_ccr"] = {"label": _("Multi CCR"), "can_read": True}

@@ -7,17 +7,13 @@ from unittest.mock import patch
 import frappe
 from yrp.web_reports.background import needs_background
 
+from essdee_yrp import hooks as app_hooks
 from essdee_yrp.planning.reports import target_tracking as report
 from essdee_yrp.web_reports import get_reports
 
 
 class TestTargetTrackingLogic(TestCase):
-	def test_resolve_date_range_default_90_days_newest_first_and_30_day_custom_limit(self):
-		default_dates = report.default_snapshot_dates(date(2026, 12, 26))
-		self.assertEqual(len(default_dates), 90)
-		self.assertEqual(default_dates[0], date(2026, 12, 26))
-		self.assertEqual(default_dates[-1], date(2026, 9, 28))
-
+	def test_resolve_date_range_single_and_30_day_custom_limit(self):
 		self.assertEqual(
 			report.resolve_date_range({"mode": "date", "date": "2026-01-22"}),
 			[date(2026, 1, 22)],
@@ -187,36 +183,79 @@ class TestTargetTrackingLogic(TestCase):
 		self.assertEqual(packing["achieved_target"], 0)
 		self.assertIsNone(packing["achieved_pct"])
 
-	def test_run_emits_progress_and_combines_all_sources(self):
+	def test_run_reads_strictly_from_doctype_without_live_fetching_or_90_day_limit(self):
 		updates = []
+		stored_defaults = {
+			("2024-05-01", "Auto Cutting"): {
+				"name": "TT-OLD-1",
+				"target_date": "2024-05-01",
+				"department": "Auto Cutting",
+				"style": "",
+				"styles_list": "Legacy Polo",
+				"planned_target": 10000.0,
+				"has_planned_target": True,
+				"reason": "Historical record",
+				"achieved_target": 9500.0,
+				"checking_op": None,
+				"has_checking_op": False,
+				"diff": -500.0,
+				"achieved_pct": 95.0,
+				"has_achieved_pct": True,
+				"style_details_json": "[]",
+				"snapshot_synced_on": "2024-05-01 18:00:00",
+			},
+			("2026-01-22", "Sewing Line 1"): {
+				"name": "TT-NEW-1",
+				"target_date": "2026-01-22",
+				"department": "Sewing Line 1",
+				"style": "",
+				"styles_list": "Roy",
+				"planned_target": 1200.0,
+				"has_planned_target": True,
+				"reason": "",
+				"achieved_target": 1090.0,
+				"checking_op": 850.0,
+				"has_checking_op": True,
+				"diff": -110.0,
+				"achieved_pct": 90.8,
+				"has_achieved_pct": True,
+				"style_details_json": "[]",
+				"snapshot_synced_on": "2026-01-22 18:00:00",
+			},
+		}
 		with (
 			patch.object(report, "require_access"),
-			patch.object(report, "collect_cutting_actuals", return_value={("2026-01-22", "Auto Cutting", "Luca"): 17636}),
-			patch.object(report, "collect_finishing_actuals", return_value={("2026-01-22", "Finishing", "Lucy"): 17636}),
-			patch.object(report, "collect_packing_actuals", return_value={("2026-01-22", "Packing", "Aishwarya"): 9261}),
-			patch.object(
-				report,
-				"collect_sewing_actuals",
-				return_value=(
-					{("2026-01-22", "Sewing Line 1", "Roy"): 1090},
-					{("2026-01-22", "Sewing Line 1", "Roy"): 850},
-				),
-			),
-			patch.object(report, "_load_saved_records", return_value=({}, {})),
+			patch.object(report, "_load_saved_records", return_value=(stored_defaults, {})) as load_mock,
+			patch.object(report, "_collect_all_actuals", side_effect=AssertionError("must not auto-fetch")),
+			patch.object(report, "_collect_actuals_for_spans", side_effect=AssertionError("must not auto-fetch")),
+			patch.object(report, "_persist_snapshot_rows", side_effect=AssertionError("must not auto-persist")),
 		):
 			payload = report.run(
-				{"mode": "date", "date": "2026-01-22"},
+				{"mode": "default"},
 				progress=lambda current, total: updates.append((current, total)),
 			)
-		self.assertEqual(updates, [(0, 5), (1, 5), (2, 5), (3, 5), (4, 5), (5, 5)])
+		load_mock.assert_called_once_with()
+		self.assertEqual(updates, [(0, 2), (1, 2), (2, 2)])
 		self.assertEqual(len(payload["columns"]), 9)
-		self.assertEqual(len(payload["result"]), 10)
-		by_dept = {row["department"]: row for row in payload["result"]}
-		self.assertEqual(by_dept["Auto Cutting"]["achieved_target"], 17636)
-		self.assertEqual(by_dept["Finishing"]["achieved_target"], 17636)
-		self.assertEqual(by_dept["Packing"]["achieved_target"], 9261)
-		self.assertEqual(by_dept["Sewing Line 1"]["achieved_target"], 1090)
-		self.assertEqual(by_dept["Sewing Line 1"]["checking_op"], 850)
+		# 2 stored dates (including >90 days old 2024-05-01) x 10 departments = 20 rows, newest date first.
+		self.assertEqual(len(payload["result"]), 20)
+		self.assertEqual(payload["result"][0]["date"], "2026-01-22")
+		self.assertEqual(payload["result"][0]["department"], "Auto Cutting")
+		self.assertEqual(payload["result"][10]["date"], "2024-05-01")
+		by_key = {(row["date"], row["department"]): row for row in payload["result"]}
+		self.assertEqual(by_key[("2026-01-22", "Sewing Line 1")]["achieved_target"], 1090.0)
+		self.assertEqual(by_key[("2026-01-22", "Sewing Line 1")]["checking_op"], 850.0)
+		self.assertEqual(by_key[("2024-05-01", "Auto Cutting")]["style"], "Legacy Polo")
+		self.assertEqual(by_key[("2024-05-01", "Auto Cutting")]["achieved_target"], 9500.0)
+
+		# Single date with no stored records returns empty list without live fetching.
+		with (
+			patch.object(report, "require_access"),
+			patch.object(report, "_load_saved_records", return_value=({}, {})),
+			patch.object(report, "_collect_all_actuals", side_effect=AssertionError("must not auto-fetch")),
+		):
+			empty_payload = report.run({"mode": "date", "date": "2026-01-23"})
+		self.assertEqual(empty_payload["result"], [])
 
 	def test_web_reports_registration_sync_for_default_single_and_background_for_range(self):
 		entries = {entry.key: entry for entry in get_reports()}
@@ -232,6 +271,26 @@ class TestTargetTrackingLogic(TestCase):
 		deps = set(report.dependency_doctypes())
 		self.assertIn("Item", deps)
 		self.assertIn("SD YRP Target Tracking", deps)
+
+	def test_sewing_output_types_reads_both_fields_from_mrp_settings(self):
+		settings_values = {
+			("SD YRP MRP Settings", "sewing_line_output_type"): "Custom Line Out",
+			("SD YRP MRP Settings", "type_wise_diff_summary"): "Custom Checking",
+		}
+		with patch.object(
+			report.frappe.db,
+			"get_single_value",
+			side_effect=lambda dt, field: settings_values.get((dt, field)),
+		):
+			self.assertEqual(report._sewing_output_types(), ("Custom Line Out", "Custom Checking"))
+
+		# When both settings are blank, collect_sewing_actuals returns empty without querying entries.
+		with (
+			patch.object(report.frappe, "has_permission", return_value=True),
+			patch.object(report, "_sewing_output_types", return_value=("", "")),
+			patch.object(report.frappe, "get_list", side_effect=AssertionError("must not query when no input types")),
+		):
+			self.assertEqual(report.collect_sewing_actuals(date(2026, 1, 22), date(2026, 1, 22)), ({}, {}))
 
 	def test_collect_sewing_actuals_captures_extra_attributes_and_empty_set_combination(self):
 		entries = [
@@ -344,70 +403,51 @@ class TestTargetTrackingLogic(TestCase):
 		self.assertEqual(pack_final["primary_values"], ["36", "38"])
 		self.assertEqual(pack_final["rows"], [{"attributes": {"Colour": "White"}, "values": {"36": 120.0, "38": 180.0}, "total_qty": 300.0}])
 
-	def test_default_90_day_does_not_persist_for_restricted_users_and_uses_contiguous_spans(self):
-		anchor = date(2026, 12, 26)
-		dates = report.default_snapshot_dates(anchor)
-		# Mark all dates except Today and day 88 (index 87) as already synced.
-		day_88 = dates[87]
-		defaults = {}
-		for d in dates:
-			if d in (anchor, day_88):
-				continue
-			for dept in report.DEPARTMENTS:
-				defaults[(str(d), dept)] = {
-					"name": f"TT-{d}-{dept}",
-					"target_date": str(d),
-					"department": dept,
-					"style": "",
-					"styles_list": "Cached Style" if dept == "Auto Cutting" else "",
-					"planned_target": 100.0,
-					"has_planned_target": True,
-					"reason": "",
-					"achieved_target": 90.0 if dept == "Auto Cutting" else 0.0,
-					"checking_op": None,
-					"has_checking_op": False,
-					"diff": -10.0,
-					"achieved_pct": 90.0,
-					"has_achieved_pct": True,
-					"style_details_json": "[]",
-					"snapshot_synced_on": "2026-12-25 00:00:00",
-				}
+	def test_hooks_register_generated_date_refresh_only_and_no_scheduled_auto_sync(self):
+		expected_handler = "essdee_yrp.planning.reports.target_tracking.refresh_generated_target_tracking_on_source_change"
+		for doctype, events in (app_hooks.doc_events or {}).items():
+			for event_name, handlers in (events or {}).items():
+				handler_list = handlers if isinstance(handlers, (list, tuple)) else [handlers]
+				for handler in handler_list:
+					self.assertNotIn(
+						"invalidate_target_tracking_snapshot",
+						str(handler),
+						f"Unexpected invalidation hook on {doctype}.{event_name}",
+					)
+		# Delete hooks must run on after_delete (after SQL DELETE), never on_trash.
+		sewing_hooks = app_hooks.doc_events["SD YRP Sewing Plan Entry Detail"]
+		self.assertEqual(sewing_hooks["on_update"], expected_handler)
+		self.assertEqual(sewing_hooks["after_delete"], expected_handler)
+		self.assertNotIn("on_trash", sewing_hooks)
+		laysheet_hooks = app_hooks.doc_events["SD YRP Cutting LaySheet"]
+		self.assertEqual(laysheet_hooks["after_delete"], expected_handler)
+		self.assertNotIn("on_trash", laysheet_hooks)
 
-		seen_spans = []
-
-		def fake_collect_spans(spans, include_details=True):
-			seen_spans.extend(spans)
-			return {(str(anchor), "Auto Cutting", "Today Style"): 50.0}, {}, {}
-
-		with (
-			patch.object(report, "default_snapshot_dates", return_value=dates),
-			patch.object(report, "_load_saved_records", return_value=(defaults, {})),
-			patch.object(report, "_collect_actuals_for_spans", side_effect=fake_collect_spans),
-			patch.object(report, "can_write", return_value=True),
-			patch.object(report, "_has_full_production_read_access", return_value=False),
-			patch.object(report, "_persist_snapshot_rows") as persist_mock,
-		):
-			rows = report._run_default_90_day_from_doctype()
-
-		# Queried ONLY the 2 missing 1-day spans instead of all 88 days!
-		self.assertEqual(seen_spans, [(day_88, day_88), (anchor, anchor)])
-		# Restricted user MUST NOT overwrite shared snapshots!
-		persist_mock.assert_not_called()
-		self.assertEqual(len(rows), 900)
-		self.assertEqual(rows[0]["date"], "2026-12-26")
-		self.assertEqual(rows[0]["style"], "Today Style")
-		self.assertEqual(rows[0]["achieved_target"], 50.0)
+		# Midnight scheduler must NOT auto-generate new dates.
+		for schedule_type, entries in (app_hooks.scheduler_events or {}).items():
+			values = entries.values() if isinstance(entries, dict) else [entries]
+			for group in values:
+				for handler in group if isinstance(group, (list, tuple)) else [group]:
+					self.assertNotIn(
+						"sync_daily_target_tracking_snapshots",
+						str(handler),
+						f"Unexpected automatic scheduler hook in {schedule_type}",
+					)
 
 
 class TestTargetTrackingPersistence(TestCase):
 	TEST_DATE = "2026-02-14"
+	TEST_DATE_NEXT = "2026-02-15"
 	OLD_DATE = "2025-01-10"
 
 	def tearDown(self):
-		frappe.db.delete(report.DOCTYPE, {"target_date": ["in", [self.TEST_DATE, self.OLD_DATE]]})
+		frappe.db.delete(
+			report.DOCTYPE,
+			{"target_date": ["in", [self.TEST_DATE, self.TEST_DATE_NEXT, self.OLD_DATE]]},
+		)
 		frappe.db.commit()
 
-	def test_save_planned_targets_whole_department_only_and_grid_reuses_stored_past_styles(self):
+	def test_save_planned_targets_whole_department_only_and_get_planned_targets_never_fetches_live(self):
 		report.save_planned_targets(
 			[
 				{"target_date": self.TEST_DATE, "department": "Auto Cutting", "planned_target": 15000},
@@ -424,42 +464,385 @@ class TestTargetTrackingPersistence(TestCase):
 		saved_reason = report.save_reason(self.TEST_DATE, "Finishing", reason="Manpower shortage")
 		self.assertEqual(saved_reason["reason"], "Manpower shortage")
 
-		# Sync snapshot for TEST_DATE so get_planned_targets reads stored styles without live recomputation.
+		# Before Generate, get_planned_targets NEVER fetches live production data and marks is_generated=False.
+		with patch.object(report, "_collect_actuals_for_spans", side_effect=AssertionError("must not fetch live")):
+			pre_grid = report.get_planned_targets(mode="date", date=self.TEST_DATE)
+		self.assertEqual(len(pre_grid["departments"]), 10)
+		self.assertEqual(len(pre_grid["rows"]), 10)
+		pre_fin = next(r for r in pre_grid["rows"] if r["department"] == "Finishing")
+		self.assertEqual(pre_fin["planned_target"], 12000.0)
+		self.assertEqual(pre_fin["style"], "")
+		self.assertEqual(pre_fin["styles"], [])
+		self.assertFalse(pre_fin["is_generated"])
+
+		# Passing mode="default" to get_planned_targets resolves to Today (10 rows) without live fetching.
+		with patch.object(report, "_collect_actuals_for_spans", side_effect=AssertionError("must not fetch live")):
+			default_grid = report.get_planned_targets(mode="default")
+		self.assertEqual(len(default_grid["rows"]), 10)
+
+	def test_generate_target_tracking_persists_all_10_departments_preserves_targets_and_shows_all_in_run(self):
+		details = {}
+		report._merge_style_detail(
+			details,
+			(self.TEST_DATE, "Finishing", "Aishwarya"),
+			primary_attribute="Size",
+			primary_values=["36", "38"],
+			attribute_names=["Colour"],
+			row_attributes={"Colour": "White"},
+			values={"36": 4000, "38": 6800},
+			total_qty=10800,
+		)
+		actuals_payload = (
+			{
+				(self.TEST_DATE, "Auto Cutting", "Tommy"): 14500.0,
+				(self.TEST_DATE, "Finishing", "Aishwarya"): 10800.0,
+				(self.TEST_DATE, "Sewing Line 1", "Roy"): 1100.0,
+			},
+			{(self.TEST_DATE, "Sewing Line 1", "Roy"): 950.0},
+			details,
+		)
+		with patch.object(report, "_collect_actuals_for_spans", return_value=actuals_payload):
+			first_gen = report.generate_target_tracking(mode="date", date=self.TEST_DATE)
+		self.assertEqual(first_gen["generated_count"], 10)
+
+		# Enter planned target and reason, then re-Generate -> planned target and reason must be preserved.
+		report.save_planned_targets(
+			[{"target_date": self.TEST_DATE, "department": "Finishing", "planned_target": 12000}]
+		)
+		report.save_reason(self.TEST_DATE, "Finishing", reason="Planned shift")
+
+		with patch.object(report, "_collect_actuals_for_spans", return_value=actuals_payload):
+			generated = report.generate_target_tracking(mode="date", date=self.TEST_DATE)
+
+		self.assertEqual(generated["generated_count"], 10)
+		self.assertEqual(generated["dates"], [self.TEST_DATE])
+		self.assertEqual(len(generated["rows"]), 10)
+		self.assertTrue(all(r["is_generated"] for r in generated["rows"]))
+		gen_fin = next(r for r in generated["rows"] if r["department"] == "Finishing")
+		self.assertEqual(gen_fin["style"], "Aishwarya")
+		self.assertEqual(gen_fin["planned_target"], 12000.0)
+		self.assertEqual(gen_fin["reason"], "Planned shift")
+
+		# Also generate an old date (> 90 days ago) to prove Target Tracking default has NO 90-day restriction.
+		with patch.object(
+			report,
+			"_collect_actuals_for_spans",
+			return_value=({(self.OLD_DATE, "Packing", "Old Style"): 500.0}, {}, {}),
+		):
+			old_gen = report.generate_target_tracking(mode="date", date=self.OLD_DATE)
+		self.assertEqual(old_gen["generated_count"], 10)
+
+		# Default run() returns ALL stored records (including OLD_DATE > 90 days ago) without live fetching.
+		with (
+			patch.object(report, "_collect_all_actuals", side_effect=AssertionError("must not auto-fetch")),
+			patch.object(report, "_collect_actuals_for_spans", side_effect=AssertionError("must not auto-fetch")),
+		):
+			default_report = report.run({"mode": "default"})
+			single_report = report.run({"mode": "date", "date": self.TEST_DATE})
+			ungenerated_report = report.run({"mode": "date", "date": self.TEST_DATE_NEXT})
+			range_report = report.run(
+				{"mode": "range", "from_date": self.TEST_DATE, "to_date": self.TEST_DATE_NEXT}
+			)
+
+		default_by_key = {(r["date"], r["department"]): r for r in default_report["result"]}
+		self.assertIn((self.TEST_DATE, "Finishing"), default_by_key)
+		self.assertIn((self.OLD_DATE, "Packing"), default_by_key)
+		self.assertEqual(default_by_key[(self.TEST_DATE, "Finishing")]["planned_target"], 12000.0)
+		self.assertEqual(default_by_key[(self.TEST_DATE, "Finishing")]["achieved_target"], 10800.0)
+		self.assertEqual(default_by_key[(self.TEST_DATE, "Finishing")]["diff"], -1200.0)
+		self.assertEqual(default_by_key[(self.TEST_DATE, "Finishing")]["achieved_pct"], 90.0)
+		self.assertEqual(default_by_key[(self.TEST_DATE, "Finishing")]["reason"], "Planned shift")
+		self.assertEqual(len(default_by_key[(self.TEST_DATE, "Finishing")]["style_details"]), 1)
+		self.assertEqual(default_by_key[(self.TEST_DATE, "Sewing Line 1")]["checking_op"], 950.0)
+		self.assertEqual(default_by_key[(self.OLD_DATE, "Packing")]["style"], "Old Style")
+		self.assertEqual(default_by_key[(self.OLD_DATE, "Packing")]["achieved_target"], 500.0)
+
+		# Single date & range filter strictly to stored DocType rows.
+		self.assertEqual(len(single_report["result"]), 10)
+		self.assertEqual(ungenerated_report["result"], [])
+		self.assertEqual(len(range_report["result"]), 10)
+		self.assertEqual({r["date"] for r in range_report["result"]}, {self.TEST_DATE})
+
+		# Updating Planned Target after Generate updates diff & achieved_pct without wiping achieved_target/styles.
+		report.save_planned_targets(
+			[{"target_date": self.TEST_DATE, "department": "Finishing", "planned_target": 10800}]
+		)
+		after_target_edit = report.run({"mode": "date", "date": self.TEST_DATE})
+		fin_after = next(r for r in after_target_edit["result"] if r["department"] == "Finishing")
+		self.assertEqual(fin_after["achieved_target"], 10800.0)
+		self.assertEqual(fin_after["style"], "Aishwarya")
+		self.assertEqual(fin_after["diff"], 0.0)
+		self.assertEqual(fin_after["achieved_pct"], 100.0)
+
+		# Range generation persists dates that have production data and enforces write permission + 30-day cap.
 		with patch.object(
 			report,
 			"_collect_actuals_for_spans",
 			return_value=(
 				{
-					(self.TEST_DATE, "Finishing", "Lucy"): 400,
-					(self.TEST_DATE, "Finishing", "Aishwarya"): 600,
+					(self.TEST_DATE, "Finishing", "Aishwarya"): 10800.0,
+					(self.TEST_DATE_NEXT, "Packing", "Roy"): 400.0,
 				},
 				{},
 				{},
 			),
 		):
-			report.sync_target_tracking_snapshots(self.TEST_DATE, self.TEST_DATE)
+			range_gen = report.generate_target_tracking(
+				mode="range", from_date=self.TEST_DATE, to_date=self.TEST_DATE_NEXT
+			)
+		self.assertEqual(range_gen["generated_count"], 20)
+		self.assertEqual(range_gen["generated_dates"], [self.TEST_DATE, self.TEST_DATE_NEXT])
+		self.assertEqual(range_gen["skipped_empty_dates"], [])
+		self.assertEqual(range_gen["skipped_future_dates"], [])
+		self.assertEqual(range_gen["dates"], [self.TEST_DATE, self.TEST_DATE_NEXT])
 
-		with patch.object(report, "_collect_actuals_for_spans") as live_mock:
-			grid = report.get_planned_targets(mode="date", date=self.TEST_DATE)
-		live_mock.assert_not_called()
-		self.assertEqual(len(grid["departments"]), 10)
-		self.assertEqual(len(grid["rows"]), 10)
-		fin_row = next(r for r in grid["rows"] if r["department"] == "Finishing")
-		self.assertEqual(fin_row["planned_target"], 12000.0)
-		self.assertEqual(fin_row["style"], "Aishwarya, Lucy")
-		self.assertEqual(fin_row["styles"], ["Aishwarya", "Lucy"])
+		with patch.object(report, "can_write", return_value=False):
+			with self.assertRaises(frappe.PermissionError):
+				report.generate_target_tracking(mode="date", date=self.TEST_DATE)
 
-		# Passing mode="default" to get_planned_targets resolves to Today (10 rows), not 900 rows.
+		# Restricted users with write access on Target Tracking but without full production read access cannot Generate.
+		with (
+			patch.object(report, "can_write", return_value=True),
+			patch.object(report, "_has_full_production_read_access", return_value=False),
+			patch.object(report, "_collect_actuals_for_spans", side_effect=AssertionError("must not collect")),
+		):
+			restricted_grid = report.get_planned_targets(mode="date", date=self.TEST_DATE)
+			self.assertTrue(restricted_grid["can_write"])
+			self.assertFalse(restricted_grid["can_generate"])
+			with self.assertRaises(frappe.PermissionError):
+				report.generate_target_tracking(mode="date", date=self.TEST_DATE)
+
+		with self.assertRaises(frappe.ValidationError):
+			report.generate_target_tracking(mode="range", from_date="2026-01-01", to_date="2026-01-31")
+
+	def test_generate_skips_future_and_empty_single_dates_while_including_all_dates_in_active_range(self):
+		# Anchor "today" to TEST_DATE so tests never touch real production records on the site's current date.
+		fake_today = self.TEST_DATE
+		next_day = self.TEST_DATE_NEXT
+		future_date = "2026-02-19"
+		empty_past_date = "2026-02-13"
+		try:
+			with patch.object(report, "today", return_value=fake_today):
+				# 1. Future date alone: never calls production collector, creates 0 empty DB records,
+				#    AND still returns the 10-row Planned Target grid so the user can enter Planned Targets!
+				with patch.object(
+					report, "_collect_actuals_for_spans", side_effect=AssertionError("must not query future dates")
+				):
+					fut_res = report.generate_target_tracking(mode="date", date=future_date)
+				self.assertEqual(fut_res["generated_count"], 0)
+				self.assertEqual(fut_res["generated_dates"], [])
+				self.assertEqual(fut_res["skipped_future_dates"], [future_date])
+				self.assertEqual(fut_res["skipped_empty_dates"], [])
+				self.assertEqual(fut_res["dates"], [future_date])
+				self.assertEqual(len(fut_res["rows"]), 10)
+				self.assertEqual(frappe.db.count(report.DOCTYPE, {"target_date": future_date}), 0)
+				self.assertEqual(report.run({"mode": "date", "date": future_date})["result"], [])
+
+				# User CAN enter & save Planned Targets on future dates (no restriction!), and clearing removes it.
+				report.save_planned_targets(
+					[{"target_date": future_date, "department": "Auto Cutting", "planned_target": 8000}]
+				)
+				self.assertEqual(frappe.db.count(report.DOCTYPE, {"target_date": future_date}), 1)
+				fut_report = report.run({"mode": "date", "date": future_date})["result"]
+				self.assertEqual(len(fut_report), 10)
+				self.assertEqual(
+					next(r for r in fut_report if r["department"] == "Auto Cutting")["planned_target"], 8000.0
+				)
+				report.save_planned_targets(
+					[{"target_date": future_date, "department": "Auto Cutting", "planned_target": None}]
+				)
+				self.assertEqual(frappe.db.count(report.DOCTYPE, {"target_date": future_date}), 0)
+				self.assertEqual(report.run({"mode": "date", "date": future_date})["result"], [])
+
+				# 2. Single past date with ZERO production output -> creates 0 empty DB records,
+				#    while returning the 10-row Planned Target grid for optional target entry.
+				with patch.object(report, "_collect_actuals_for_spans", return_value=({}, {}, {})):
+					empty_res = report.generate_target_tracking(mode="date", date=empty_past_date)
+				self.assertEqual(empty_res["generated_count"], 0)
+				self.assertEqual(empty_res["generated_dates"], [])
+				self.assertEqual(empty_res["skipped_empty_dates"], [empty_past_date])
+				self.assertEqual(empty_res["skipped_future_dates"], [])
+				self.assertEqual(len(empty_res["rows"]), 10)
+				self.assertEqual(frappe.db.count(report.DOCTYPE, {"target_date": empty_past_date}), 0)
+				self.assertEqual(report.run({"mode": "date", "date": empty_past_date})["result"], [])
+
+				# 3. Date range with data on only ONE date (fake_today) persists ALL non-future dates in the range
+				#    (including empty_past_date with 0 output), skips persisting future date (0 empty DB rows),
+				#    and returns ALL 3 dates in the Planned Target grid!
+				with patch.object(
+					report,
+					"_collect_actuals_for_spans",
+					return_value=({(fake_today, "Auto Cutting", "Tommy"): 500.0}, {}, {}),
+				):
+					range_res = report.generate_target_tracking(
+						mode="range", from_date=empty_past_date, to_date=next_day
+					)
+				self.assertEqual(range_res["generated_count"], 20)
+				self.assertEqual(range_res["generated_dates"], [empty_past_date, fake_today])
+				self.assertEqual(range_res["dates"], [empty_past_date, fake_today, next_day])
+				self.assertEqual(len(range_res["rows"]), 30)
+				self.assertEqual(range_res["skipped_future_dates"], [next_day])
+				self.assertEqual(frappe.db.count(report.DOCTYPE, {"target_date": empty_past_date}), 10)
+				self.assertEqual(frappe.db.count(report.DOCTYPE, {"target_date": fake_today}), 10)
+				self.assertEqual(frappe.db.count(report.DOCTYPE, {"target_date": next_day}), 0)
+
+				# 4. Re-generating a single previously generated date that now has zero output cleans up stale empty rows
+				#    while keeping any department row that has a saved Planned Target — even one saved concurrently
+				#    while Generate is querying production sources!
+				def concurrent_collect_returning_empty(_spans, include_details=True):
+					report.save_planned_targets(
+						[{"target_date": fake_today, "department": "Finishing", "planned_target": 1200}]
+					)
+					return {}, {}, {}
+
+				with patch.object(
+					report, "_collect_actuals_for_spans", side_effect=concurrent_collect_returning_empty
+				):
+					cleared_res = report.generate_target_tracking(mode="date", date=fake_today)
+				self.assertEqual(cleared_res["generated_count"], 0)
+				self.assertEqual(cleared_res["skipped_empty_dates"], [fake_today])
+				self.assertEqual(frappe.db.count(report.DOCTYPE, {"target_date": fake_today}), 1)
+				fin_row = next(r for r in cleared_res["rows"] if r["department"] == "Finishing")
+				self.assertEqual(fin_row["planned_target"], 1200.0)
+				self.assertFalse(fin_row["is_generated"])
+				fin_db = frappe.db.get_value(
+					report.DOCTYPE,
+					{"target_date": fake_today, "department": "Finishing", "style": ""},
+					["planned_target", "diff", "has_achieved_pct"],
+					as_dict=True,
+				)
+				self.assertEqual(fin_db["planned_target"], 1200.0)
+				self.assertEqual(fin_db["diff"], -1200.0)
+				self.assertEqual(fin_db["has_achieved_pct"], 1)
+
+				# 5. Even for roles WITHOUT delete permission, clearing that remaining Planned Target leaves
+				#    no empty all-zero rows in Target Tracking run().
+				real_has_perm = report.frappe.has_permission
+
+				def deny_delete(doctype, ptype="read", *args, **kwargs):
+					if doctype == report.DOCTYPE and ptype == "delete":
+						return False
+					return real_has_perm(doctype, ptype, *args, **kwargs)
+
+				with patch.object(report.frappe, "has_permission", side_effect=deny_delete):
+					report.save_planned_targets(
+						[{"target_date": fake_today, "department": "Finishing", "planned_target": None}]
+					)
+				self.assertEqual(frappe.db.count(report.DOCTYPE, {"target_date": fake_today}), 1)
+				self.assertEqual(report.run({"mode": "date", "date": fake_today})["result"], [])
+		finally:
+			frappe.db.delete(
+				report.DOCTYPE,
+				{"target_date": ["in", [fake_today, next_day, future_date, empty_past_date]]},
+			)
+			frappe.db.commit()
+
+	def test_auto_refresh_updates_already_generated_dates_on_cancel_and_never_creates_ungenerated_dates(self):
+		# 1. Source change on an UN-GENERATED date does NOT query collectors and creates 0 records.
+		ungenerated_doc = frappe._dict(
+			doctype="SD YRP Sewing Plan Entry Detail",
+			entry_date=self.TEST_DATE_NEXT,
+		)
+		with patch.object(report, "_collect_actuals_for_spans", side_effect=AssertionError("must not auto-fetch")):
+			report.refresh_generated_target_tracking_on_source_change(ungenerated_doc)
+		self.assertEqual(frappe.db.count(report.DOCTYPE, {"target_date": self.TEST_DATE_NEXT}), 0)
+
+		# 2. Generate TEST_DATE with both Auto Cutting and Sewing Line 1 data, plus a Planned Target on Sewing Line 1.
+		with patch.object(
+			report,
+			"_collect_actuals_for_spans",
+			return_value=(
+				{
+					(self.TEST_DATE, "Auto Cutting", "Tommy"): 5000.0,
+					(self.TEST_DATE, "Sewing Line 1", "Roy"): 1000.0,
+				},
+				{(self.TEST_DATE, "Sewing Line 1", "Roy"): 900.0},
+				{},
+			),
+		):
+			report.generate_target_tracking(mode="date", date=self.TEST_DATE)
+		report.save_planned_targets(
+			[{"target_date": self.TEST_DATE, "department": "Sewing Line 1", "planned_target": 1200}]
+		)
+		report.save_reason(self.TEST_DATE, "Sewing Line 1", reason="Shift A")
+
+		# 3. Sewing Line 1 entry is cancelled -> hook runs (even for a non-Administrator session without clobbering form_dict/sid).
+		prev_sid = getattr(frappe.local.session, "sid", None)
+		frappe.local.form_dict["keep_me"] = "yes"
+		cancelled_sewing = frappe._dict(
+			doctype="SD YRP Sewing Plan Entry Detail",
+			entry_date=self.TEST_DATE,
+		)
+		try:
+			frappe.local.session.user = "test-operator@example.com"
+			with patch.object(
+				report,
+				"_collect_actuals_for_spans",
+				return_value=({(self.TEST_DATE, "Auto Cutting", "Tommy"): 5000.0}, {}, {}),
+			):
+				report.refresh_generated_target_tracking_on_source_change(cancelled_sewing)
+			self.assertEqual(frappe.local.session.user, "test-operator@example.com")
+			self.assertEqual(frappe.local.form_dict.get("keep_me"), "yes")
+			self.assertEqual(getattr(frappe.local.session, "sid", None), prev_sid)
+		finally:
+			frappe.local.session.user = "Administrator"
+			frappe.local.form_dict.pop("keep_me", None)
+
+		after_cancel = {r["department"]: r for r in report.run({"mode": "date", "date": self.TEST_DATE})["result"]}
+		self.assertEqual(after_cancel["Auto Cutting"]["achieved_target"], 5000.0)
+		self.assertEqual(after_cancel["Sewing Line 1"]["achieved_target"], 0.0)
+		self.assertIsNone(after_cancel["Sewing Line 1"]["checking_op"])
+		self.assertEqual(after_cancel["Sewing Line 1"]["style"], "")
+		self.assertEqual(after_cancel["Sewing Line 1"]["planned_target"], 1200.0)
+		self.assertEqual(after_cancel["Sewing Line 1"]["diff"], -1200.0)
+		self.assertEqual(after_cancel["Sewing Line 1"]["achieved_pct"], 0.0)
+		self.assertEqual(after_cancel["Sewing Line 1"]["reason"], "Shift A")
+
+		# 4. Pre-deploy invalidated rows (snapshot_synced_on=NULL but achieved_target>0) are ALSO auto-refreshed on cancel,
+		#    while planned-target-only rows (no actuals, snapshot_synced_on=NULL) are never touched.
+		frappe.db.set_value(
+			report.DOCTYPE,
+			{"target_date": self.TEST_DATE},
+			"snapshot_synced_on",
+			None,
+			update_modified=False,
+		)
+		cancelled_cutting = frappe._dict(
+			doctype="SD YRP Cutting LaySheet",
+			bundle_generated_date=self.TEST_DATE,
+		)
 		with patch.object(report, "_collect_actuals_for_spans", return_value=({}, {}, {})):
-			default_grid = report.get_planned_targets(mode="default")
-		self.assertEqual(len(default_grid["rows"]), 10)
+			report.refresh_generated_target_tracking_on_source_change(cancelled_cutting)
+		self.assertEqual(frappe.db.count(report.DOCTYPE, {"target_date": self.TEST_DATE}), 1)
+		after_all_cancel = {r["department"]: r for r in report.run({"mode": "date", "date": self.TEST_DATE})["result"]}
+		self.assertEqual(after_all_cancel["Auto Cutting"]["achieved_target"], 0.0)
+		self.assertEqual(after_all_cancel["Sewing Line 1"]["planned_target"], 1200.0)
+		self.assertEqual(after_all_cancel["Sewing Line 1"]["reason"], "Shift A")
+
+		# 5. Savepoint error handling: QueryDeadlockError must propagate (never masked by missing savepoint),
+		#    and inner frappe.throw() must not leak messages into frappe.local.message_log.
+		with (
+			patch.object(report, "refresh_generated_target_tracking_dates", side_effect=frappe.QueryDeadlockError()),
+			patch.object(report.frappe.db, "rollback") as rollback_mock,
+		):
+			with self.assertRaises(frappe.QueryDeadlockError):
+				report.refresh_generated_target_tracking_on_source_change(cancelled_sewing)
+		rollback_mock.assert_not_called()
+
+		msg_before = len(getattr(frappe.local, "message_log", []))
+		with (
+			patch.object(
+				report,
+				"refresh_generated_target_tracking_dates",
+				side_effect=lambda _dates: frappe.throw("Simulated inner failure"),
+			),
+			patch.object(report.frappe, "log_error") as log_error_mock,
+		):
+			report.refresh_generated_target_tracking_on_source_change(cancelled_sewing)
+		log_error_mock.assert_called_once()
+		self.assertEqual(len(getattr(frappe.local, "message_log", [])), msg_before)
 
 	def test_sync_snapshots_handles_invalidation_pruning_and_preserves_targets_and_reasons(self):
-		report.save_planned_targets(
-			[{"target_date": self.TEST_DATE, "department": "Finishing", "planned_target": 1000}]
-		)
-		report.save_reason(self.TEST_DATE, "Finishing", reason="Line balancing")
-
 		details = {}
 		report._merge_style_detail(
 			details,
@@ -471,6 +854,18 @@ class TestTargetTrackingPersistence(TestCase):
 			values={"36": 450, "38": 500},
 			total_qty=950,
 		)
+		with patch.object(
+			report,
+			"_collect_actuals_for_spans",
+			return_value=({(self.TEST_DATE, "Finishing", "Hamic Polo"): 950.0}, {}, details),
+		):
+			report.sync_target_tracking_snapshots(self.TEST_DATE, self.TEST_DATE)
+
+		report.save_planned_targets(
+			[{"target_date": self.TEST_DATE, "department": "Finishing", "planned_target": 1000}]
+		)
+		report.save_reason(self.TEST_DATE, "Finishing", reason="Line balancing")
+
 		with patch.object(
 			report,
 			"_collect_actuals_for_spans",
@@ -523,6 +918,25 @@ class TestTargetTrackingPersistence(TestCase):
 		defaults_after, _ = report._load_saved_records(date(2026, 2, 14), date(2026, 2, 14))
 		self.assertIn((self.TEST_DATE, "Finishing"), defaults_after)
 		self.assertEqual(defaults_after[(self.TEST_DATE, "Finishing")]["achieved_target"], 980.0)
+
+		# Clearing planned target & reason on a pre-deploy invalidated row (snapshot_synced_on=NULL but achieved_target>0)
+		# must ALSO preserve the row and its stored production actuals!
+		frappe.db.set_value(
+			report.DOCTYPE,
+			defaults_after[(self.TEST_DATE, "Finishing")]["name"],
+			"snapshot_synced_on",
+			None,
+			update_modified=False,
+		)
+		report.save_planned_targets(
+			[{"target_date": self.TEST_DATE, "department": "Finishing", "planned_target": 1100}]
+		)
+		report.save_planned_targets(
+			[{"target_date": self.TEST_DATE, "department": "Finishing", "planned_target": None}]
+		)
+		defaults_invalidated, _ = report._load_saved_records(date(2026, 2, 14), date(2026, 2, 14))
+		self.assertIn((self.TEST_DATE, "Finishing"), defaults_invalidated)
+		self.assertEqual(defaults_invalidated[(self.TEST_DATE, "Finishing")]["achieved_target"], 980.0)
 
 		# Pruning deletes old pure-snapshot rows (> 90 days) but preserves old rows that have planned targets.
 		with patch.object(report, "_collect_actuals_for_spans", return_value=({}, {}, {})):

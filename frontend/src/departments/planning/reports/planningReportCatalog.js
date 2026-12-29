@@ -85,7 +85,14 @@ function finishingReports(capabilities = {}) {
 function productionReports(reports = {}) {
 	const props = {
 		ppo_report: { canExport: Boolean(reports.ppo_report?.can_export) },
-		target_tracking: { canWrite: Boolean(reports.target_tracking?.can_write) },
+		target_tracking: {
+			canWrite: Boolean(reports.target_tracking?.can_write),
+			canGenerate: Boolean(
+				reports.target_tracking?.can_generate !== undefined
+					? reports.target_tracking.can_generate
+					: reports.target_tracking?.can_write,
+			),
+		},
 	}
 	return visibleProductionReports(reports).map(report => ({ ...report, group: PLANNING_REPORT_GROUPS.production, component: PRODUCTION_COMPONENTS[report.key], props: props[report.key] }))
 }

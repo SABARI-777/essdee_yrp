@@ -1,6 +1,5 @@
 /** Pure helpers for Planning -> Reports -> Target Tracking and Planned Target entry. */
 
-export const DEFAULT_SNAPSHOT_DAYS = 90
 export const MAX_RANGE_DAYS = 30
 
 export const TARGET_TRACKING_DEPARTMENTS = [
@@ -240,4 +239,105 @@ export function applyDayTargetsToAllDates(rows = [], sourceDate = "") {
 		if (!sourceTargets.has(row.department)) return row
 		return { ...row, planned_target: sourceTargets.get(row.department) }
 	})
+}
+
+export function normalizeTargetDraft(value) {
+	if (value === null || value === undefined || value === "") return ""
+	return String(value)
+}
+
+export function formatReportSubtitle(req = {}, rows = []) {
+	if (req?.mode === "range" && req.from_date && req.to_date) {
+		return `${formatTargetDate(req.to_date)} – ${formatTargetDate(req.from_date)}`
+	}
+	if (req?.mode === "date" && req.date) {
+		return formatTargetDate(req.date)
+	}
+	const dates = (rows || []).map(row => String(row?.date || "").trim()).filter(Boolean)
+	if (!dates.length) return "All Stored Records"
+	const newest = dates[0]
+	const oldest = dates[dates.length - 1]
+	if (newest === oldest) return formatTargetDate(newest)
+	return `${formatTargetDate(newest)} – ${formatTargetDate(oldest)}`
+}
+
+export function isFutureIsoDate(iso, today) {
+	const target = parseIsoDateUtc(iso)
+	const ref = parseIsoDateUtc(today)
+	if (!target || !ref) return false
+	return target.getTime() > ref.getTime()
+}
+
+export function arePlannedDatesFuture(filters = {}, today = "") {
+	const mode = String(filters.mode || "date").trim().toLowerCase()
+	if (mode === "date") {
+		return isFutureIsoDate(filters.date, today)
+	}
+	return isFutureIsoDate(filters.from_date, today) && isFutureIsoDate(filters.to_date, today)
+}
+
+export function hasAnyFuturePlannedDate(filters = {}, today = "") {
+	const mode = String(filters.mode || "date").trim().toLowerCase()
+	if (mode === "date") {
+		return isFutureIsoDate(filters.date, today)
+	}
+	return isFutureIsoDate(filters.to_date, today)
+}
+
+export function plannedDayStatus(date, rows = [], today = "") {
+	if (isFutureIsoDate(date, today)) {
+		return { key: "future", label: "Future date", icon: "pi-clock", tone: "warn" }
+	}
+	if ((rows || []).some(row => Boolean(row?.is_generated))) {
+		return { key: "generated", label: "Generated", icon: "pi-check-circle", tone: "success" }
+	}
+	const hasPlanned = (rows || []).some(
+		row => row?.planned_target !== "" && row?.planned_target !== null && row?.planned_target !== undefined,
+	)
+	if (hasPlanned) {
+		return { key: "planned", label: "Planned only", icon: "pi-sliders-h", tone: "info" }
+	}
+	return { key: "unconfigured", label: "Not generated", icon: "pi-minus-circle", tone: "muted" }
+}
+
+export function computeReportMetrics(rows = []) {
+	const uniqueDates = new Set()
+	let configuredCount = 0
+	for (const row of rows || []) {
+		if (row?.date) uniqueDates.add(String(row.date))
+		if (row?.has_custom_target || Number(row?.planned_target || 0) > 0) {
+			configuredCount += 1
+		}
+	}
+	return {
+		datesCount: uniqueDates.size,
+		configuredCount,
+		totalRows: (rows || []).length,
+		totals: computeTargetTrackingTotals(rows),
+	}
+}
+
+export function mergeGeneratedPlannedRows(existingRows = [], generatedRows = [], { makeUid = null } = {}) {
+	const existingByKey = new Map()
+	for (const row of existingRows || []) {
+		existingByKey.set(rowKey(row), row)
+	}
+	let dirty = false
+	const rows = (generatedRows || []).map((row, idx) => {
+		const normalized = row.planned_target === null || row.planned_target === undefined ? "" : row.planned_target
+		const serverDraft = normalizeTargetDraft(normalized)
+		const prev = existingByKey.get(rowKey(row))
+		const prevWasDirty = Boolean(prev) && normalizeTargetDraft(prev.planned_target) !== prev._initialTarget
+		const plannedTarget = prevWasDirty ? prev.planned_target : normalized
+		if (normalizeTargetDraft(plannedTarget) !== serverDraft) {
+			dirty = true
+		}
+		return {
+			...row,
+			planned_target: plannedTarget,
+			_initialTarget: serverDraft,
+			_uid: prev?._uid || (makeUid ? makeUid() : `tt-gen-${idx + 1}`),
+		}
+	})
+	return { rows, dirty }
 }
