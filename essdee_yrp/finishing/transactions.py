@@ -8,6 +8,7 @@ from frappe.utils import flt, nowdate, nowtime
 from yrp import attribute_links as attribute_db
 from yrp.attribute_links import value as _attribute_value
 from yrp.utils import get_variant_attr_details, update_if_string_instance
+from yrp.yrp.doctype.yrp_delivery_challan.yrp_delivery_challan import _get_warehouse_for_supplier
 from yrp.yrp.doctype.yrp_item.yrp_item import (
 	build_variant_attributes,
 	get_or_create_variant,
@@ -144,6 +145,7 @@ def create_grn(
 			"supplier": work_order_doc.supplier,
 			"supplier_address": work_order_doc.supplier_address,
 			"delivery_location": delivery_location,
+			"to_warehouse": _get_warehouse_for_supplier(delivery_location),
 			"delivery_address": get_primary_address(delivery_location),
 			"supplier_document_no": "NA",
 			"vehicle_no": "NA",
@@ -385,6 +387,7 @@ def set_delivery_challan_values(
 			"work_order": work_order,
 			"lot": lot,
 			"from_location": from_location,
+			"from_warehouse": _get_warehouse_for_supplier(from_location),
 			"from_address": get_primary_address(from_location),
 			"actual_date": actual_date,
 			"vehicle_no": vehicle_no,
