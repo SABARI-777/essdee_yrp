@@ -4270,12 +4270,16 @@ def _merge_existing_item_structure(source_doctype, document, existing, role):
 			f"to {desired_role}: it has ERPNext stock history"
 		)
 	fields = _item_structure_fields(source_doctype)
-	return {
+	values = {
 		"doctype": "Item",
 		"name": name,
 		"item_code": name,
 		**{key: deepcopy(document[key]) for key in fields if key in document},
 	}
+	if source_doctype == "Item" and desired_role == "template" and cint(document.get("is_stock_item")):
+		# YRP posts stock by the template's flag and skips a non-stock template without a message.
+		values["is_stock_item"] = 1
+	return values
 
 
 def _item_structure_fields(source_doctype):
@@ -4975,6 +4979,7 @@ def _verify_counts(
 		*purchase_invoice_projection["failures"],
 		*purchase_order_projection["failures"],
 		*setup_state["failures"],
+		*_verify_stock_templates(),
 	]
 	if stock["status"] != "Pass":
 		failures.append("Stock bucket digest or totals do not match")
@@ -5637,6 +5642,10 @@ def _verify_item_role(document, expected_role, actual, parents, failures):
 	if actual is None:
 		return
 	actual_role = get_item_structural_role(actual)
+	if expected_role == "template" and cint(document.get("is_stock_item")) > cint(
+		actual.get("is_stock_item")
+	):
+		failures.append(f"Item {name} is a stock item in the source but not on the target")
 	if actual_role != expected_role:
 		failures.append(f"Item {name} role mismatch: expected {expected_role}, found {actual_role}")
 	parent_name = actual.get("variant_of")
@@ -5685,7 +5694,9 @@ def _verify_item_identity_batch(source_doctype, documents, source_roles, failure
 	]
 	canonical = get_canonical_item_names(lookup_names)
 	rows = frappe.get_all(
-		"Item", filters={"name": ["in", names]}, fields=["name", "has_variants", "variant_of"]
+		"Item",
+		filters={"name": ["in", names]},
+		fields=["name", "has_variants", "variant_of", "is_stock_item"],
 	)
 	actual = {row["name"].casefold(): row for row in rows}
 	parent_names = [row["variant_of"] for row in rows if row.get("variant_of")]
@@ -5719,6 +5730,24 @@ def _verify_target_variant_parents():
 		"""
 	)
 	return [f"Item {name} variant_of {parent} is not a template" for name, parent in rows]
+
+
+def _verify_stock_templates():
+	"""Items with YRP stock or movements whose template (or own row) is not a stock item: YRP would post nothing more."""
+	rows = frappe.db.sql(
+		"""
+		SELECT parent.name
+		FROM (
+			SELECT item FROM `tabYRP Stock Ledger Entry` WHERE is_cancelled = 0
+			UNION SELECT item_code FROM `tabYRP Bin` WHERE actual_qty != 0
+		) stock
+		JOIN `tabItem` item ON item.name = stock.item
+		JOIN `tabItem` parent ON parent.name = COALESCE(NULLIF(item.variant_of, ''), item.name)
+		WHERE COALESCE(parent.is_stock_item, 0) = 0
+		GROUP BY parent.name
+		"""
+	)
+	return [f"Item {name} has YRP stock but is not a stock item" for (name,) in rows]
 
 
 def _verify_source_identities(

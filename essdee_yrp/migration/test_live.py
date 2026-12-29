@@ -3387,6 +3387,27 @@ class ItemMigrationRolesTest(unittest.TestCase):
 		):
 			get_canonical_item_names(["FABRIC"])
 
+	def merge_existing_item(self, source_flag, has_variants=1):
+		item = {"name": "Vest", "has_variants": has_variants}
+		with self.item_lookup([{**item, "is_stock_item": 0}]):
+			return _prepare_item_migration_documents("Item", [{**item, "is_stock_item": source_flag}])[0]
+
+	def test_source_stock_template_marks_the_existing_item(self):
+		self.assertEqual(self.merge_existing_item(1)["is_stock_item"], 1)
+
+	def test_existing_stock_flag_is_never_lowered_or_set_on_other_items(self):
+		self.assertNotIn("is_stock_item", self.merge_existing_item(0))
+		self.assertNotIn("is_stock_item", self.merge_existing_item(1, has_variants=0))
+
+	def test_verification_reports_a_source_stock_template_left_without_the_flag(self):
+		from essdee_yrp.migration.live import _verify_item_role
+
+		document = {"name": "Vest", "is_stock_item": 1}
+		for flag, expected in ((1, 0), (0, 1)):
+			failures = []
+			_verify_item_role(document, "template", {"has_variants": 1, "is_stock_item": flag}, {}, failures)
+			self.assertEqual(len(failures), expected)
+
 	def test_all_target_variant_parents_are_checked(self):
 		from essdee_yrp.migration.live import _verify_target_variant_parents
 
