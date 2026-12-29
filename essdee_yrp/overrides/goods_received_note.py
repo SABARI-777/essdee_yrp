@@ -794,13 +794,12 @@ def _new_consumption_plan_kind(grn):
 	if not (grn.get("items") or []) and (grn.get("sd_loose_piece_items") or []):
 		return None
 	from essdee_yrp.folding_lot import is_folding_lot
-
-	if is_folding_lot(frappe.db.get_value("YRP Work Order", grn.against_id, "lot")):
-		return "folding"
-	if grn.get("cutting_laysheet"):
-		return "cutting"
 	from essdee_yrp.manual_entry_grn import is_manual_entry_grn
 
+	if is_folding_lot(frappe.db.get_value("YRP Work Order", grn.against_id, "lot")):
+		return "manual" if is_manual_entry_grn(grn) else "folding"
+	if grn.get("cutting_laysheet"):
+		return "cutting"
 	if is_manual_entry_grn(grn):
 		return "manual"
 	if grn.get("includes_packing"):
