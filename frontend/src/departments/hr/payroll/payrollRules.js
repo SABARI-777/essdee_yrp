@@ -367,7 +367,7 @@ const STEP_COLUMNS = {
 		column("pf_salary", "PF salary", { short: "PF sal.", blankZero: true, title: "PF wage base (PF shifts × Min wages)" }),
 		column("hra", "HRA", { short: "HRA", blankZero: true, title: "Statutory HRA on PF + OT shifts ((Shift rate − Min wages) × (PF shifts + OT shifts))" }),
 		column("ot_amount", "OT amount", { short: "OT ₹", blankZero: true, title: "Statutory OT wages on OT shifts" }),
-		column("pf_gross", "Gross", { short: "Gross", blankZero: true, title: "Statutory gross wages (PF salary + OT amount)" }),
+		column("pf_gross", "Gross", { short: "Gross", blankZero: true, title: "Statutory gross wages (PF salary + HRA + OT amount)" }),
 		column("salary_amount", "Salary"),
 		column("sd_uan", "UAN", { kind: "yes-no", title: "From Employee" }),
 		column("sd_esic", "ESIC", { kind: "yes-no", title: "From Employee" }),
@@ -459,10 +459,10 @@ export function hraAmount(row, profile) {
 	return roundHalfUp((toNumber(row?.payable_days) + ot) * hraRate)
 }
 
-/** Statutory PF gross (PF salary + OT amount), 0 without PF/ESI. */
+/** Statutory PF gross (PF salary + HRA + OT amount), 0 without PF/ESI. */
 export function pfGrossAmount(row, profile) {
 	if (!hasStatutoryPfEsi(row)) return 0
-	return roundHalfUp(pfSalaryAmount(row, profile) + otAmount(row, profile))
+	return roundHalfUp(pfSalaryAmount(row, profile) + hraAmount(row, profile) + otAmount(row, profile))
 }
 
 /** Statutory OT amount ((Min wages for Piece Rate, Shift rate for Shift) ÷ 8 × 2 × OT shifts), 0 without PF/ESI. */

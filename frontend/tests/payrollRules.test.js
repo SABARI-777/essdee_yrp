@@ -626,7 +626,7 @@ test("PF Approval shows PF salary, HRA, OT amount, and Gross right after Piece â
 	assert.equal(rules.columnValue(vincent, hraCol, new Map()), 0)
 	assert.equal(rules.columnValue(vincent, pfGrossCol, new Map()), 2442)
 
-	// Shift employee: PF salary uses min_wages (6 * 444 = 2664), HRA uses ((500 - 444) * (6 + 1.5) = 420), OT amount uses shift_rate ((500 / 8) * 2 * 1.5 = 188), Gross = 2852
+	// Shift employee: PF salary uses min_wages (6 * 444 = 2664), HRA uses ((500 - 444) * (6 + 1.5) = 420), OT amount uses shift_rate ((500 / 8) * 2 * 1.5 = 188), Gross = 2664 + 420 + 188 = 3272
 	const shiftRow = baseRow({
 		employee: "SHIFT-1",
 		employment_type: "Shift",
@@ -640,7 +640,7 @@ test("PF Approval shows PF salary, HRA, OT amount, and Gross right after Piece â
 	assert.equal(rules.columnValue(shiftRow, pfSalaryCol, profiles), 2664)
 	assert.equal(rules.columnValue(shiftRow, hraCol, profiles), 420)
 	assert.equal(rules.columnValue(shiftRow, otAmountCol, profiles), 188)
-	assert.equal(rules.columnValue(shiftRow, pfGrossCol, profiles), 2852)
+	assert.equal(rules.columnValue(shiftRow, pfGrossCol, profiles), 3272)
 
 	// Shift employee with shift_rate <= min_wages gets HRA = 0; Staff always gets HRA = 0
 	const lowRateShift = baseRow({
@@ -677,7 +677,7 @@ test("PF Approval shows PF salary, HRA, OT amount, and Gross right after Piece â
 	})
 	assert.equal(rules.pfSalaryAmount(shiftWithGross, profiles.get("SHIFT-1")), 2664)
 	assert.equal(rules.pfSalaryAmount(shiftWithGross, undefined), 2500)
-	assert.equal(rules.pfGrossAmount(shiftWithGross, profiles.get("SHIFT-1")), 2664)
+	assert.equal(rules.pfGrossAmount(shiftWithGross, profiles.get("SHIFT-1")), 3000)
 
 	// Employee without UAN/ESIC (No PF): PF salary, HRA, OT amount, and Gross are all 0 (shown as â€”)
 	const noPfRow = baseRow({
@@ -714,11 +714,11 @@ test("PF Approval shows PF salary, HRA, OT amount, and Gross right after Piece â
 	assert.equal(exportRows[2][pfSalIdx], 2664)
 	assert.equal(exportRows[2][hraIdx], 420)
 	assert.equal(exportRows[2][otAmtIdx], 188)
-	assert.equal(exportRows[2][grossIdx], 2852)
+	assert.equal(exportRows[2][grossIdx], 3272)
 	assert.equal(exportRows[3][pfSalIdx], 2442 + 2664)
 	assert.equal(exportRows[3][hraIdx], 420)
 	assert.equal(exportRows[3][otAmtIdx], 278 + 188)
-	assert.equal(exportRows[3][grossIdx], 2720 + 2852)
+	assert.equal(exportRows[3][grossIdx], 2720 + 3272)
 })
 
 test("employees with UAN and ESIC whose sd_esic_uan_date starts after the period (pf=0, esi=0) show 0 for ot_amount and pf_salary, and PROFILE_FIELDS includes sd_esic_uan_date", async () => {
