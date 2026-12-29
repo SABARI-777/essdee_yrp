@@ -3436,7 +3436,8 @@ def _verify_approved_frappe_data(
 				failures.append(
 					f"Approved Frappe credential mismatch: {doctype} {document['name']}.{fieldname}"
 				)
-		if document.get("__migration_login_hash"):
+		# A User the target already had keeps its own login password.
+		if document.get("__migration_login_hash") and document["name"] not in (preserved_users or {}):
 			actual = frappe.db.sql(
 				"SELECT password FROM __Auth WHERE doctype=%s AND name=%s AND fieldname='password' AND encrypted=0",
 				(doctype, document["name"]),

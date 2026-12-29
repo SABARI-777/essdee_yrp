@@ -792,6 +792,24 @@ class MigrationLiveAdapterTest(unittest.TestCase):
 			self.assertEqual(result["status"], status)
 			self.assertNotIn("source-hash", str(result["failures"]))
 
+	def test_approved_frappe_verifier_accepts_the_kept_login_hash_of_an_existing_user_only(self):
+		document = {"doctype": "User", "name": "user@example.test", "__migration_login_hash": "source-hash"}
+		source = SimpleNamespace(iter_approved_frappe_documents=lambda: iter([document]))
+		verification = {"documents": 1, "values": 1, "skipped_password_values": 0, "failures": []}
+		cases = (({document["name"]: document["name"]}, "Pass"), ({"other@example.test": "x"}, "Failed"))
+		for preserved_users, status in cases:
+			with (
+				self.subTest(preserved_users=preserved_users),
+				patch("essdee_yrp.migration.live._prepare_approved_frappe_document", return_value=document),
+				patch("essdee_yrp.migration.live._verify_transformed_value_batch", return_value=verification),
+				patch("essdee_yrp.migration.live._reconcile_approved_user_unique_values", return_value={}),
+				patch("essdee_yrp.migration.live.frappe.db.sql", return_value=(("target-hash",),)),
+			):
+				result = _verify_approved_frappe_data(
+					SimpleNamespace(), source, preserved_users=preserved_users
+				)
+			self.assertEqual(result["status"], status)
+
 	def test_purchase_invoice_flush_projects_rows_before_upsert(self):
 		target = Mock()
 		target_document = {"doctype": "YRP Purchase Invoice", "name": "MPI-1"}
