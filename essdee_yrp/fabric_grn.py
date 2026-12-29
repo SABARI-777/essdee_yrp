@@ -668,7 +668,14 @@ def _aggregate_rows(rows):
 
 
 def _allocate_to_work_order_deliverables(
-	rows, wo, grn, *, exact_business_key=False, allow_process_excess=False, problems=None
+	rows,
+	wo,
+	grn,
+	*,
+	exact_business_key=False,
+	allow_process_excess=False,
+	problems=None,
+	include_manual=False,
 ):
 	"""Allocate each exact input demand to its Work Order input rows.
 
@@ -681,7 +688,7 @@ def _allocate_to_work_order_deliverables(
 	"""
 	from yrp.stock.utils import get_conversion_factor
 
-	sources = _work_order_input_sources(wo)
+	sources = _work_order_input_sources(wo, include_manual=include_manual)
 	stock_cache = {}
 	plan = []
 	missing = []
@@ -726,7 +733,7 @@ def get_process_excess_percentage(wo):
 	return flt(frappe.get_cached_value("YRP Process", wo.process_name, "default_excess"))
 
 
-def _work_order_input_sources(wo):
+def _work_order_input_sources(wo, *, include_manual=False):
 	from yrp.stock.utils import get_conversion_factor
 	from yrp.yrp.doctype.yrp_work_order.yrp_work_order import _stock_dimension_values
 
@@ -734,7 +741,7 @@ def _work_order_input_sources(wo):
 
 	sources = []
 	for deliverable in wo.get("deliverables") or []:
-		if not deliverable.get("is_calculated"):
+		if not include_manual and not deliverable.get("is_calculated"):
 			continue
 		conversion = get_conversion_factor(deliverable.item_variant, deliverable.uom)
 		factor = flt(conversion.get("conversion_factor")) or 1
