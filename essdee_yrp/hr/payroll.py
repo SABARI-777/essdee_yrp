@@ -6,9 +6,21 @@ from urllib.parse import quote
 import frappe
 from frappe import _
 from frappe.desk.utils import provide_binary_file
-from frappe.utils import cint, date_diff, flt, getdate
+from frappe.utils import add_to_date, cint, cstr, date_diff, flt, getdate, strip_html
 from frappe.utils.xlsxutils import make_xlsx
 
+from essdee_yrp.api.document_activity import (
+	DEFAULT_PAGE_LENGTH as ACTIVITY_DEFAULT_PAGE_LENGTH,
+	DOCSTATUS_EVENTS,
+	MAX_PAGE_LENGTH as ACTIVITY_MAX_PAGE_LENGTH,
+	MAX_SCANNED_VERSIONS,
+	SAME_SAVE_SECONDS,
+	VERSION_BATCH,
+	display_value,
+	merge_comments,
+	parse_version_data,
+	updater_label,
+)
 from essdee_yrp.hr.hr_site import HrSite, throw_request_failure
 from essdee_yrp.hr.work_entry import get_payroll_draft_work_entry_count, get_payroll_piece_totals
 from essdee_yrp.report_export import validate_rows
@@ -1096,3 +1108,299 @@ def export_process_excel(title=None, rows=None, name=None):
 		export_rows = validate_rows(frappe.parse_json(rows))
 	sheet_name = safe_title[:31]
 	provide_binary_file(safe_title, "xlsx", make_xlsx(export_rows, sheet_name).getvalue())
+
+
+PAYROLL_PROCESS_FIELDS = {
+	"status": ("Status", "Select"),
+	"from_date": ("From Date", "Date"),
+	"to_date": ("To Date", "Date"),
+	"company": ("Company", "Link"),
+	"branch": ("Branch (Unit)", "Link"),
+	"employment_type": ("Employment Type", "Link"),
+	"department": ("Department", "Link"),
+	"shift": ("Shift", "Link"),
+	"employee": ("Employee", "Link"),
+	"employee_status": ("Employee Status", "Select"),
+	"pf_approved_by": ("PF Approved By", "Link"),
+	"pf_approved_on": ("PF Approved On", "Datetime"),
+	"rejection_reason": ("Rejection Reason", "Small Text"),
+	"amended_from": ("Amended From", "Link"),
+	"employees": ("Employees", "Table"),
+	"total_employees": ("Employees", "Int"),
+	"total_salary": ("Total Salary", "Currency"),
+	"total_deductions": ("Total Deductions", "Currency"),
+	"total_net": ("Total Net", "Currency"),
+	"bank_amount": ("Bank", "Currency"),
+	"cash_amount": ("Cash", "Currency"),
+	"pay_later_amount": ("Pay Later", "Currency"),
+	"issue_count": ("Employees with Issues", "Int"),
+}
+PAYROLL_PROCESS_HIDDEN_FIELDS = frozenset({"slips_as_draft", "skip_issue_rows", "review_html"})
+PAYROLL_ROW_FIELDS = {
+	"employee": ("Employee", "Link"),
+	"employee_name": ("Employee Name", "Data"),
+	"department": ("Department", "Link"),
+	"employment_type": ("Employment Type", "Link"),
+	"bank_account_status": ("Bank Account Status", "Data"),
+	"pay_later": ("Pay Later", "Check"),
+	"hostel": ("Hostel", "Check"),
+	"is_migrant": ("Is Migrant", "Check"),
+	"employee_via_cash": ("Via Cash Ticked", "Check"),
+	"issues": ("Issues", "Small Text"),
+	"salary_slip": ("Salary Slip", "Link"),
+	"shift_count": ("No. of Shifts", "Float"),
+	"shift_rate": ("Shift Rate", "Currency"),
+	"shift_amount": ("Shift Amount", "Currency"),
+	"piece_amount": ("Piece Amount", "Currency"),
+	"salary_amount": ("Salary Amount", "Currency"),
+	"payable_days": ("PF Shifts", "Float"),
+	"gross_salary": ("PF Gross Salary", "Currency"),
+	"pf": ("PF", "Currency"),
+	"esi": ("ESI", "Currency"),
+	"welfare_fund": ("Welfare Fund", "Currency"),
+	"salary_mode": ("Salary Mode", "Select"),
+	"method": ("Method", "Select"),
+	"canteen": ("Canteen", "Check"),
+	"canteen_amount": ("Canteen Amount", "Currency"),
+	"advance_balance": ("Advance Balance", "Currency"),
+	"yrp_advance": ("YRP Advance", "Currency"),
+	"advance": ("Advance Deduction", "Currency"),
+	"leave": ("Leave Deduction", "Currency"),
+	"other_deductions": ("Other Deductions", "Currency"),
+	"via_cash": ("Via Cash", "Currency"),
+	"add_to_pay_later": ("Add to Pay Later", "Currency"),
+	"deduction_remarks": ("Remarks", "Data"),
+	"ot_addition": ("OT Addition", "Currency"),
+	"other_additions": ("Other Additions", "Currency"),
+	"advance_addition": ("Advance Addition", "Currency"),
+	"pay_later_balance": ("Pay Later Balance", "Currency"),
+	"from_pay_later": ("From Pay Later", "Currency"),
+	"total_additions": ("Total Additions", "Currency"),
+	"total_deductions": ("Total Deductions", "Currency"),
+	"net_amount": ("Net Amount", "Currency"),
+}
+
+
+def _payroll_field_change(field_map: dict, fieldname: str, old, new) -> dict:
+	label, fieldtype = field_map.get(fieldname) or (fieldname.replace("_", " ").title(), "Data")
+	return {
+		"label": _(label),
+		"fieldtype": fieldtype,
+		"old": display_value(old),
+		"new": display_value(new),
+	}
+
+
+def _parse_payroll_version(version: dict) -> dict | None:
+	data = parse_version_data(version.get("data"))
+	entry = {
+		"name": version.get("name"),
+		"user": version.get("owner"),
+		"at": cstr(version.get("creation")),
+		"events": [],
+		"via": updater_label(data.get("updater_reference")),
+		"amended_from": None,
+		"changes": [],
+		"rows_added": [],
+		"rows_removed": [],
+		"row_changes": [],
+	}
+	for fieldname, old, new, *_rest in data.get("changed") or []:
+		if fieldname == "docstatus":
+			if event := DOCSTATUS_EVENTS.get(cint(new)):
+				entry["events"].append(event)
+		elif fieldname == "amended_from" and new:
+			entry["events"].append("amended")
+			entry["amended_from"] = new
+		elif fieldname not in PAYROLL_PROCESS_HIDDEN_FIELDS:
+			entry["changes"].append(_payroll_field_change(PAYROLL_PROCESS_FIELDS, fieldname, old, new))
+
+	for key, target in (("added", "rows_added"), ("removed", "rows_removed")):
+		counts = {}
+		for row in data.get(key) or []:
+			if not row:
+				continue
+			table_fieldname = row[0]
+			if table_fieldname in PAYROLL_PROCESS_HIDDEN_FIELDS:
+				continue
+			table_label = (PAYROLL_PROCESS_FIELDS.get(table_fieldname) or (table_fieldname.replace("_", " ").title(),))[0]
+			counts.setdefault(table_fieldname, {"table": _(table_label), "count": 0})["count"] += 1
+		entry[target] = list(counts.values())
+
+	for table_fieldname, index, _row_name, row_changes in data.get("row_changed") or []:
+		if table_fieldname in PAYROLL_PROCESS_HIDDEN_FIELDS:
+			continue
+		table_label = (PAYROLL_PROCESS_FIELDS.get(table_fieldname) or (table_fieldname.replace("_", " ").title(),))[0]
+		field_map = PAYROLL_ROW_FIELDS if table_fieldname == "employees" else {}
+		changes = [
+			_payroll_field_change(field_map, fieldname, old, new)
+			for fieldname, old, new, *_rest in (row_changes or [])
+		]
+		if changes:
+			entry["row_changes"].append(
+				{"table": _(table_label), "row": cint(index) + 1, "changes": changes}
+			)
+
+	if data.get("created_by") and data.get("updater_reference"):
+		entry["events"].append("created")
+	return (
+		entry
+		if any(entry[key] for key in ("events", "changes", "rows_added", "rows_removed", "row_changes"))
+		else None
+	)
+
+
+def _fetch_hr_version_page(site, name: str, start: int, page_length: int) -> tuple[list, int, bool, dict]:
+	entries, offset, has_more = [], start, False
+	creations = {}
+	while len(entries) < page_length and offset - start < MAX_SCANNED_VERSIONS:
+		rows = (
+			site.call(
+				"frappe.client.get_list",
+				doctype="Version",
+				filters=[["ref_doctype", "=", PAYROLL_DOCTYPE], ["docname", "=", name]],
+				fields=["name", "owner", "creation", "data"],
+				order_by="creation desc, name desc",
+				limit_start=offset,
+				limit_page_length=VERSION_BATCH + 1,
+			)
+			or []
+		)
+		batch = rows[:VERSION_BATCH]
+		for index, row in enumerate(batch):
+			creations[offset + index] = row.get("creation")
+		for index, row in enumerate(batch):
+			if len(entries) == page_length:
+				return (
+					entries,
+					offset,
+					len(rows) > VERSION_BATCH or any(map(_parse_payroll_version, batch[index:])),
+					creations,
+				)
+			offset += 1
+			if entry := _parse_payroll_version(row):
+				entries.append(entry)
+		has_more = len(rows) > VERSION_BATCH
+		if not has_more:
+			break
+	return entries, offset, has_more, creations
+
+
+def _fetch_hr_version_creation(site, name: str, offset: int, creations: dict):
+	if offset in creations:
+		return creations[offset]
+	rows = (
+		site.call(
+			"frappe.client.get_list",
+			doctype="Version",
+			filters=[["ref_doctype", "=", PAYROLL_DOCTYPE], ["docname", "=", name]],
+			fields=["creation"],
+			order_by="creation desc, name desc",
+			limit_start=offset,
+			limit_page_length=1,
+		)
+		or []
+	)
+	return rows[0].get("creation") if rows else None
+
+
+def _fetch_hr_comment_entries(site, name: str, start: int, next_start: int, has_more: bool, creations: dict) -> list:
+	filters = [
+		["reference_doctype", "=", PAYROLL_DOCTYPE],
+		["reference_name", "=", name],
+		["comment_type", "=", "Comment"],
+	]
+	try:
+		if start:
+			upper = _fetch_hr_version_creation(site, name, start - 1, creations)
+			if upper:
+				filters.append(["creation", "<", cstr(add_to_date(upper, seconds=-SAME_SAVE_SECONDS))])
+		if has_more and next_start > 0:
+			lower = _fetch_hr_version_creation(site, name, next_start - 1, creations)
+			if lower:
+				filters.append(["creation", ">=", cstr(add_to_date(lower, seconds=-SAME_SAVE_SECONDS))])
+		rows = (
+			site.call(
+				"frappe.client.get_list",
+				doctype="Comment",
+				filters=filters,
+				fields=["name", "comment_email", "owner", "creation", "content"],
+				order_by="creation desc",
+				limit_page_length=50,
+			)
+			or []
+		)
+	except Exception:
+		return []
+	return [
+		{
+			"name": row.get("name"),
+			"user": row.get("comment_email") or row.get("owner"),
+			"at": cstr(row.get("creation")),
+			"comment": [
+				line
+				for part in re.split(r"<br\s*/?>", row.get("content") or "")
+				if (line := strip_html(part).strip())
+			],
+		}
+		for row in rows
+	]
+
+
+def _fetch_hr_full_names(site, users: set) -> dict:
+	cleaned = sorted(user for user in users if user)
+	if not cleaned:
+		return {}
+	try:
+		rows = (
+			site.call(
+				"frappe.client.get_list",
+				doctype="User",
+				filters=[["name", "in", cleaned]],
+				fields=["name", "full_name"],
+				limit_page_length=len(cleaned),
+			)
+			or []
+		)
+	except Exception:
+		return {}
+	return {row["name"]: row.get("full_name") or row["name"] for row in rows if row.get("name")}
+
+
+@frappe.whitelist()
+def get_process_activity(name: str, start: int = 0, page_length: int = ACTIVITY_DEFAULT_PAGE_LENGTH) -> dict:
+	"""Created/modified stamps and a page of HR-site Version & Comment activity for one Payroll Process."""
+	site = connect_as_user()
+	doc = site.get_doc(PAYROLL_DOCTYPE, name) or {}
+	if not doc.get("name"):
+		frappe.throw(_("{0} {1} not found.").format(_(PAYROLL_DOCTYPE), name), frappe.DoesNotExistError)
+
+	start = max(cint(start), 0)
+	page_length = min(max(cint(page_length), 1), ACTIVITY_MAX_PAGE_LENGTH)
+	entries, next_start, has_more, creations = _fetch_hr_version_page(site, name, start, page_length)
+	comments = _fetch_hr_comment_entries(site, name, start, next_start, has_more, creations)
+	entries = merge_comments(entries, comments)
+
+	owner = doc.get("owner") or ""
+	modified_by = doc.get("modified_by") or ""
+	full_names = _fetch_hr_full_names(site, {owner, modified_by, *(entry.get("user") for entry in entries)})
+	for entry in entries:
+		user = entry.get("user") or ""
+		entry["user_name"] = full_names.get(user, user)
+
+	return {
+		"created": {
+			"user": owner,
+			"user_name": full_names.get(owner, owner),
+			"at": cstr(doc.get("creation")),
+			"amended_from": doc.get("amended_from") or None,
+		},
+		"modified": {
+			"user": modified_by,
+			"user_name": full_names.get(modified_by, modified_by),
+			"at": cstr(doc.get("modified")),
+		},
+		"versions": entries,
+		"has_more": has_more,
+		"next_start": next_start,
+	}

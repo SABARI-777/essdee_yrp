@@ -1741,3 +1741,102 @@ class TestWeeklyReportPieceRateEnrichment(PayrollTestCase):
 		self.assertEqual(frappe.message_log, [])
 		self.assertEqual(legacy_result["rows"][0]["pf"], 293)
 		self.assertEqual(legacy_result["rows"][0]["esi"], 18)
+
+	def test_get_process_activity_proxies_hr_versions_and_comments(self):
+		self.mock_requests(
+			# 1. GET SD Payroll Process
+			response(
+				{
+					"data": {
+						"name": PROCESS,
+						"owner": "hr.user@example.com",
+						"creation": "2026-12-28 09:00:00",
+						"modified": "2026-12-28 11:30:00",
+						"modified_by": "hr.mgr@example.com",
+						"amended_from": None,
+					}
+				}
+			),
+			# 2. POST frappe.client.get_list for Version
+			response(
+				{
+					"message": [
+						{
+							"name": "VER-2",
+							"owner": "hr.mgr@example.com",
+							"creation": "2026-12-28 11:30:00",
+							"data": json.dumps(
+								{
+									"changed": [
+										["docstatus", 0, 1],
+										["status", "Review", "Submitted"],
+										["slips_as_draft", 0, 1],
+									]
+								}
+							),
+						},
+						{
+							"name": "VER-1",
+							"owner": "hr.user@example.com",
+							"creation": "2026-12-28 10:15:00",
+							"data": json.dumps(
+								{
+									"changed": [["status", "Draft", "PF Pending"]],
+									"row_changed": [
+										[
+											"employees",
+											0,
+											"ROW-1",
+											[["advance", 0, 300], ["net_amount", 3000, 2700]],
+										]
+									],
+								}
+							),
+						},
+					]
+				}
+			),
+			# 3. POST frappe.client.get_list for Comment
+			response(
+				{
+					"message": [
+						{
+							"name": "COM-1",
+							"comment_email": "hr.mgr@example.com",
+							"owner": "hr.mgr@example.com",
+							"creation": "2026-12-28 11:29:58",
+							"content": "Verified PF and approved",
+						}
+					]
+				}
+			),
+			# 4. POST frappe.client.get_list for User full names
+			response(
+				{
+					"message": [
+						{"name": "hr.user@example.com", "full_name": "HR Clerk"},
+						{"name": "hr.mgr@example.com", "full_name": "HR Manager"},
+					]
+				}
+			),
+		)
+
+		activity = payroll.get_process_activity(PROCESS, start=0, page_length=10)
+		self.assertEqual(activity["created"]["user"], "hr.user@example.com")
+		self.assertEqual(activity["created"]["user_name"], "HR Clerk")
+		self.assertEqual(activity["modified"]["user_name"], "HR Manager")
+		self.assertFalse(activity["has_more"])
+		self.assertEqual(activity["next_start"], 2)
+		self.assertEqual(len(activity["versions"]), 2)
+
+		latest = activity["versions"][0]
+		self.assertEqual(latest["events"], ["submitted"])
+		self.assertEqual(latest["summary"], ["Verified PF and approved"])
+		self.assertEqual(latest["user_name"], "HR Manager")
+		# Hidden field slips_as_draft is excluded; visible status change is kept
+		self.assertEqual([c["label"] for c in latest["changes"]], ["Status"])
+
+		earlier = activity["versions"][1]
+		self.assertEqual(earlier["row_changes"][0]["table"], "Employees")
+		self.assertEqual(earlier["row_changes"][0]["row"], 1)
+		self.assertEqual([c["label"] for c in earlier["row_changes"][0]["changes"]], ["Advance Deduction", "Net Amount"])
