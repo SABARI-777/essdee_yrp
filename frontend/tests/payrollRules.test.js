@@ -871,3 +871,15 @@ test("totalAdvanceBalance combines advance_balance and yrp_advance across chips,
 		"Can't be more than the salary",
 	)
 })
+
+test("PayrollProcessPage wires DocumentActivity with remote HR activity loader", async () => {
+	const { readFileSync } = await import("node:fs")
+	const pageSrc = readFileSync(new URL("../src/departments/hr/payroll/PayrollProcessPage.vue", import.meta.url), "utf8")
+	const apiSrc = readFileSync(new URL("../src/departments/hr/payroll/payrollApi.js", import.meta.url), "utf8")
+	const activitySrc = readFileSync(new URL("../src/components/documents/DocumentActivity.vue", import.meta.url), "utf8")
+	assert.match(apiSrc, /export function getPayrollActivity\([\s\S]*get_process_activity/)
+	assert.match(pageSrc, /import DocumentActivity from "\.\.\/\.\.\/\.\.\/components\/documents\/DocumentActivity\.vue"/)
+	assert.match(pageSrc, /<DocumentActivity[\s\S]*:loader="loadPayrollActivity"/)
+	assert.match(activitySrc, /loader:\s*\{\s*type:\s*Function,\s*default:\s*null\s*\}/)
+	assert.match(activitySrc, /if \(props\.loader\) return props\.loader\(\{ start, pageLength: props\.pageLength \}\)/)
+})
