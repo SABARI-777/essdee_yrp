@@ -65,6 +65,10 @@ export function getPayrollProcess(name) {
 	return callRead(`${PAYROLL}.get_process`, { name })
 }
 
+export function getPayrollActivity(name, { start = 0, pageLength = 10 } = {}) {
+	return callRead(`${PAYROLL}.get_process_activity`, { name, start, page_length: pageLength })
+}
+
 const READ_ONLY_ROW_FIELDS = []
 
 function stripReadOnlyRowFields(row) {

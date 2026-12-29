@@ -140,12 +140,16 @@ export function bulkSubmitWorkEntries(names, departmentScope = "") {
 	return callMethod(`${WORK_ENTRY}.bulk_submit_work_entries`, payload)
 }
 
-export function bulkCancelWorkEntries(names) {
-	return callMethod(`${WORK_ENTRY}.bulk_cancel_work_entries`, { names })
+export function bulkCancelWorkEntries(names, departmentScope = "") {
+	const payload = { names }
+	if (departmentScope) payload.department_scope = departmentScope
+	return callMethod(`${WORK_ENTRY}.bulk_cancel_work_entries`, payload)
 }
 
-export function bulkDeleteWorkEntries(names) {
-	return callMethod(`${WORK_ENTRY}.bulk_delete_work_entries`, { names })
+export function bulkDeleteWorkEntries(names, departmentScope = "") {
+	const payload = { names }
+	if (departmentScope) payload.department_scope = departmentScope
+	return callMethod(`${WORK_ENTRY}.bulk_delete_work_entries`, payload)
 }
 
 export async function searchLocalLink(doctype, txt = "", pageLength = 20) {

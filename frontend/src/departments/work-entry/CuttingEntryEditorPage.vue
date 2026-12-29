@@ -38,6 +38,7 @@
 						@click="openConfirm('delete')"
 					/>
 					<Button
+						v-if="canSave"
 						:label="draftName ? 'Save' : 'Save as Draft'"
 						icon="pi pi-save"
 						severity="secondary"
@@ -47,6 +48,7 @@
 						@click="saveDraft"
 					/>
 					<Button
+						v-if="canSubmit"
 						label="Submit"
 						icon="pi pi-check"
 						:loading="busy && activeAction === 'submit'"
@@ -460,6 +462,15 @@ const cuttingUomList = computed(() => {
 	const filtered = raw.filter((u) => allowed.has(u))
 	return filtered.length ? filtered : [...CUTTING_UOM_OPTIONS]
 })
+const canSave = computed(() =>
+	draftName.value
+		? Boolean(context.value?.can_write_entries ?? true)
+		: Boolean(context.value?.can_create_entries ?? true),
+)
+const canSubmit = computed(() =>
+	Boolean(context.value?.can_create_entries ?? true)
+	&& Boolean(context.value?.can_submit_entries ?? true),
+)
 const canDelete = computed(() => Boolean(context.value?.can_delete_entries ?? context.value?.is_manager))
 const navSequence = ref([])
 const adjacentEntries = computed(() => findAdjacentEntry(navSequence.value, draftName.value))
@@ -759,7 +770,7 @@ async function executeConfirm() {
 	try {
 		if (action === "delete") {
 			const id = draftName.value
-			await bulkDeleteWorkEntries([id])
+			await bulkDeleteWorkEntries([id], "cutting")
 			confirmVisible.value = false
 			router.push({ name: "cutting-work-entry", query: { flash: `Deleted draft ${id}.` } })
 		} else {

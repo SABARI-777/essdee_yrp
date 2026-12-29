@@ -50,7 +50,7 @@
 							@click="loadEntries({ silent: rows.length > 0 })"
 						/>
 					</div>
-					<div class="list-toolbar__primary">
+					<div v-if="canCreateEntries" class="list-toolbar__primary">
 						<Button
 							label="New Entry"
 							icon="pi pi-plus"
@@ -539,6 +539,8 @@ const operationOptions = computed(() => [
 	...allowedOperations.value.map((op) => ({ label: op, value: op })),
 ])
 
+const canCreateEntries = computed(() => Boolean(context.value?.can_create_entries ?? true))
+const canSubmitEntries = computed(() => Boolean(context.value?.can_submit_entries ?? true))
 const canCancelEntries = computed(() => Boolean(context.value?.can_cancel_entries ?? context.value?.is_manager))
 const canDeleteEntries = computed(() => Boolean(context.value?.can_delete_entries ?? context.value?.is_manager))
 const invalidDateRange = computed(() => Boolean(fromDate.value && toDate.value && fromDate.value > toDate.value))
@@ -595,7 +597,7 @@ const statusSelectOptions = computed(() =>
 
 const bulkSelection = computed(() =>
 	classifyWorkEntryBulkSelection(rows.value, selectedNames.value, {
-		canSubmit: true,
+		canSubmit: canSubmitEntries.value,
 		canCancel: canCancelEntries.value,
 		canDelete: canDeleteEntries.value,
 	}),
@@ -608,14 +610,15 @@ const bulkActionMenuItems = computed(() => {
 	const submitCount = bulkSelection.value.submittableIds.length
 	const cancelCount = bulkSelection.value.cancellableIds.length
 	const deleteCount = bulkSelection.value.deletableIds.length
-	const items = [
-		{
+	const items = []
+	if (canSubmitEntries.value) {
+		items.push({
 			label: `Submit${countTag(submitCount)}`,
 			icon: "pi pi-check",
 			disabled: !submitCount || bulkBusy.value,
 			command: () => openBulkConfirm("submit"),
-		},
-	]
+		})
+	}
 	if (canCancelEntries.value) {
 		items.push({
 			label: `Cancel${countTag(cancelCount)}`,
@@ -865,15 +868,15 @@ async function executeBulkConfirm() {
 		let doneKey = "deleted"
 		let verb = "Deleted"
 		if (action === "submit") {
-			res = await bulkSubmitWorkEntries(ids)
+			res = await bulkSubmitWorkEntries(ids, props.departmentScope)
 			doneKey = "submitted"
 			verb = "Submitted"
 		} else if (action === "cancel") {
-			res = await bulkCancelWorkEntries(ids)
+			res = await bulkCancelWorkEntries(ids, props.departmentScope)
 			doneKey = "cancelled"
 			verb = "Cancelled"
 		} else {
-			res = await bulkDeleteWorkEntries(ids)
+			res = await bulkDeleteWorkEntries(ids, props.departmentScope)
 		}
 		const doneList = Array.isArray(res?.[doneKey]) ? res[doneKey] : ids
 		const skipped = Array.isArray(res?.skipped) ? res.skipped : []

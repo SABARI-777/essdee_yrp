@@ -3043,3 +3043,100 @@ class TestWorkEntryAPI(WorkEntryRoleMixin, FrappeTestCase):
 					],
 				}
 			)
+
+	def test_role_permissions_manager_controls_work_entry_and_rate_access(self):
+		from frappe.permissions import add_permission, reset_perms, update_permission_property
+
+		perm_date = "2031-10-25"
+		_create_rate(self.item, "Ironing", 2.0, status="Approved")
+		_create_rate(self.item, "Cutting", 4.0, status="Approved")
+
+		try:
+			with self.with_roles(["Factory Manager"], user=TEST_FACTORY_MGR):
+				fin_entry = work_entry.save_work_entry(
+					{
+						"entry_type": "Manual",
+						"date": perm_date,
+						"unit": "Unit - 2",
+						"employee": TEST_EMP_1,
+						"employee_name": "Perm Fin Emp",
+						"details": [{"item": self.item, "operation": "Ironing", "qty": 10, "rate": 2.0}],
+					},
+					submit=1,
+					department_scope="finishing",
+				)
+				cut_entry = work_entry.save_work_entry(
+					{
+						"entry_type": "Cutting",
+						"date": perm_date,
+						"unit": "Unit - 2",
+						"employee": TEST_EMP_2,
+						"employee_name": "Perm Cut Emp",
+						"details": [
+							{
+								"cutter": "_TEST-CUTTER-PERM",
+								"item": self.item,
+								"operation": "Cutting",
+								"qty": 10,
+								"rate": 4.0,
+							}
+						],
+					},
+					submit=1,
+					department_scope="cutting",
+				)
+
+			# Baseline: Finishing User cannot cancel, Factory Manager can cancel, Sales User has no access
+			with self.with_roles(["Finishing User"], user=TEST_FINISHING_USER):
+				ctx = work_entry.get_work_entry_context("finishing")
+				self.assertFalse(ctx["can_cancel_entries"])
+				self.assertFalse(ctx["can_delete_entries"])
+				with self.assertRaises(frappe.PermissionError):
+					work_entry.cancel_work_entry(fin_entry["name"], department_scope="finishing")
+
+			# 1. Grant Cancel to Finishing User via Role Permissions Manager (Custom DocPerm)
+			update_permission_property("SD YRP Work Entry", "Finishing User", 0, "cancel", 1)
+			frappe.clear_cache(doctype="SD YRP Work Entry")
+
+			with self.with_roles(["Finishing User"], user=TEST_FINISHING_USER):
+				ctx = work_entry.get_work_entry_context("finishing")
+				self.assertTrue(ctx["can_cancel_entries"])
+				self.assertTrue(work_entry.get_finishing_work_entry_capability()["can_cancel"])
+				# Can cancel Finishing entry now, still blocked from Cutting entry
+				with self.assertRaises(frappe.PermissionError):
+					work_entry.cancel_work_entry(cut_entry["name"])
+				cancelled = work_entry.cancel_work_entry(fin_entry["name"], department_scope="finishing")
+				self.assertEqual(cancelled["status"], "Cancelled")
+
+			# 2. Revoke Cancel from Factory Manager via Role Permissions Manager
+			update_permission_property("SD YRP Work Entry", "Factory Manager", 0, "cancel", 0)
+			frappe.clear_cache(doctype="SD YRP Work Entry")
+
+			with self.with_roles(["Factory Manager"], user=TEST_FACTORY_MGR):
+				ctx = work_entry.get_work_entry_context("cutting")
+				self.assertFalse(ctx["can_cancel_entries"])
+				with self.assertRaises(frappe.PermissionError):
+					work_entry.cancel_work_entry(cut_entry["name"], department_scope="cutting")
+				with self.assertRaises(frappe.PermissionError):
+					work_entry.bulk_cancel_work_entries([cut_entry["name"]], department_scope="cutting")
+
+			# 3. Grant a non-hardcoded role (Sales User) read + create + write + submit + cancel via Role Permissions Manager
+			add_permission("SD YRP Work Entry", "Sales User", 0)
+			for ptype in ("read", "create", "write", "submit", "cancel"):
+				update_permission_property("SD YRP Work Entry", "Sales User", 0, ptype, 1)
+			frappe.clear_cache(doctype="SD YRP Work Entry")
+
+			with self.with_roles(["Sales User"], user=TEST_SALES_USER):
+				self.assertTrue(work_entry.get_finishing_work_entry_capability()["can_read"])
+				self.assertTrue(work_entry.get_finishing_work_entry_capability()["can_cancel"])
+				self.assertTrue(work_entry.get_cutting_work_entry_capability()["can_read"])
+				ctx = work_entry.get_work_entry_context("cutting")
+				self.assertTrue(ctx["can_create_entries"])
+				self.assertTrue(ctx["can_submit_entries"])
+				self.assertTrue(ctx["can_cancel_entries"])
+				self.assertFalse(ctx["can_delete_entries"])
+				cancelled_cut = work_entry.cancel_work_entry(cut_entry["name"], department_scope="cutting")
+				self.assertEqual(cancelled_cut["status"], "Cancelled")
+		finally:
+			reset_perms("SD YRP Work Entry")
+			frappe.clear_cache(doctype="SD YRP Work Entry")

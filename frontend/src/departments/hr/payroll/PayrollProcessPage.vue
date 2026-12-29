@@ -72,6 +72,8 @@
 				</template>
 			</template>
 
+			<DocumentActivity :doctype="PAYROLL_DOCTYPE" :name="doc.name" :record="doc" :loader="loadPayrollActivity" />
+
 			<PayrollBulkBar :count="selectedRows.length" :actions="bulkConfig.actions" :hint="bulkConfig.hint" :busy="busy || p.saving.value" @apply="applyBulk" @clear="clearSelection" @missing-amount="toast.add({ severity: 'warn', summary: 'Enter an amount first', life: 3000 })" />
 			<footer v-if="activeStep !== 'done'" class="payroll-footer">
 				<div class="payroll-footer__inner">
@@ -110,6 +112,7 @@ import { messageSegments } from "../../../api/messageLinks.js"
 import DocumentNameCopy from "../../../components/common/DocumentNameCopy.vue"
 import WorkspaceLoadError from "../../../components/common/WorkspaceLoadError.vue"
 import DepartmentPage from "../../../components/DepartmentPage.vue"
+import DocumentActivity from "../../../components/documents/DocumentActivity.vue"
 import DocumentConfirmationDialog from "../../../components/documents/DocumentConfirmationDialog.vue"
 import DocumentErrorDialog from "../../../components/documents/DocumentErrorDialog.vue"
 import DocumentLiveBar from "../../../components/documents/DocumentLiveBar.vue"
@@ -124,7 +127,7 @@ import PayrollReview from "./components/PayrollReview.vue"
 import PayrollStepper from "./components/PayrollStepper.vue"
 import PayrollSubmitDialog from "./components/PayrollSubmitDialog.vue"
 import PayrollTable from "./components/PayrollTable.vue"
-import { approvePf, backToEdit, exportPayrollProcessExcel, openReview, processDeskUrl, refetchProcess, rejectPf, requestPfApproval, submitPayrollProcess } from "./payrollApi.js"
+import { PAYROLL_DOCTYPE, approvePf, backToEdit, exportPayrollProcessExcel, getPayrollActivity, openReview, processDeskUrl, refetchProcess, rejectPf, requestPfApproval, submitPayrollProcess } from "./payrollApi.js"
 import { BULK_LABELS, buildPayrollExportRows, bulkActionsFor, canDeleteIssueRows, columnsFor, filterRows, formatMoney, getTotals, hasIssueType, issueInfo, keepShownSelection, reachableSteps, sortRows, statusTone, stepForStatus } from "./payrollRules.js"
 import { usePayrollProcess } from "./usePayrollProcess.js"
 import "./payroll.css"
@@ -162,6 +165,7 @@ let stepInitialised = false
 const doc = computed(() => p.doc.value)
 const rows = computed(() => p.rows.value)
 const status = computed(() => p.status.value)
+const loadPayrollActivity = ({ start, pageLength }) => getPayrollActivity(doc.value?.name, { start, pageLength })
 const yrpDraftWorkEntriesCount = computed(() => Number(doc.value?.yrp_draft_work_entries || 0))
 const reachable = computed(() => reachableSteps(status.value))
 const busy = computed(() => Boolean(p.acting.value))
