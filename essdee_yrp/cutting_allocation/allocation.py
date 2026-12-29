@@ -122,6 +122,9 @@ def schedule_cutting_type(cutting_type: str) -> list[dict]:
 	"""Recompute and store every T&A of one cutting type; the single owner of the cutting dates.
 	The first open queued T&A carries the typed start, the rest chain. Closed T&As keep their stored dates; priority 0 or blank stays out of the queue and gets only a duration."""
 	rows = get_cutting_rows(cutting_type)
+	if not rows:
+		# No dates to plan, so no holiday calendar is needed (a new site has none yet).
+		return rows
 	ahead, chain, closed = split_queue(rows)
 	calendar = get_cutting_calendar(cutting_type)
 	start = get_queue_start(chain, ahead, closed, calendar)
