@@ -304,11 +304,48 @@ test("formatPrintCell handles special columns and filter summary", () => {
 	assert.equal(ppoCell.sub, "")
 	const qtyCell = formatPrintCell(ppoOnlyRow, "ppo_qty", { tableMode: "ppo-only", ppos: { "PPO-99": { pieces: 240 } } })
 	assert.deepEqual(qtyCell.lines, ["240"])
-	assert.equal(qtyCell.sub, "")
+	assert.equal(qtyCell.sub, "Pcs")
+	const unlinkedDefaultQty = formatPrintCell(ppoOnlyRow, "ppo_qty", { tableMode: "default", ppos: { "PPO-99": { pieces: 240 } } })
+	assert.deepEqual(unlinkedDefaultQty.lines, ["240 / —"])
+	assert.equal(unlinkedDefaultQty.sub, "Pcs")
 
 	const pcsProcessRow = { process_delivered: 400, process_delivered_uom: "pcs", process_received: 350, process_received_uom: "pcs" }
-	assert.equal(formatPrintCell(pcsProcessRow, "process_delivered").sub, "")
-	assert.equal(formatPrintCell(pcsProcessRow, "process_received").sub, "")
+	assert.equal(formatPrintCell(pcsProcessRow, "process_delivered").sub, "Pcs")
+	assert.equal(formatPrintCell(pcsProcessRow, "process_received").sub, "Pcs")
+
+	// PPO-only print totals and process totals also display Pcs sublabel when unit is pieces
+	const ppoOnlyHtml = buildDashboardPrintHtml({
+		rows: [
+			ppoOnlyRow,
+			{ ppo: "PPO-100", status: "Lot not linked", ppo_qty: 160 },
+		],
+		columns: [
+			{ key: "ppo", label: "PPO" },
+			{ key: "item", label: "Item" },
+			{ key: "ppo_qty", label: "PPO Qty" },
+		],
+		selectedKeys: ["ppo", "item", "ppo_qty"],
+		tableMode: "ppo-only",
+		ppos: { "PPO-99": { pieces: 240 }, "PPO-100": { pieces: 160 } },
+	})
+	assert.match(ppoOnlyHtml, /data-print-total[\s\S]*data-print-col="ppo_qty"><span class="pd-print__line">400<\/span><span class="pd-print__sub">Pcs<\/span>/)
+
+	const pcsProcessHtml = buildDashboardPrintHtml({
+		rows: [
+			{ ppo: "PPO-1", lot: "L-1", item: "A", ...pcsProcessRow },
+			{ ppo: "PPO-2", lot: "L-2", item: "B", process_delivered: 100, process_delivered_uom: "pcs", process_received: 50, process_received_uom: "pcs" },
+		],
+		columns: [
+			{ key: "ppo", label: "PPO" },
+			{ key: "lot", label: "Lot" },
+			{ key: "item", label: "Item" },
+			{ key: "process_delivered", label: "Total Delivered" },
+			{ key: "process_received", label: "Total Received" },
+		],
+		selectedKeys: ["ppo", "lot", "item", "process_delivered", "process_received"],
+	})
+	assert.match(pcsProcessHtml, /data-print-total[\s\S]*data-print-col="process_delivered"><span class="pd-print__line">500<\/span><span class="pd-print__sub">Pcs<\/span>/)
+	assert.match(pcsProcessHtml, /data-print-total[\s\S]*data-print-col="process_received"><span class="pd-print__line">400<\/span><span class="pd-print__sub">Pcs<\/span>/)
 })
 
 test("print totals include unlinked PPO quantities in PPO/Lot Qty for mixed and unlinked-only default views", () => {

@@ -513,16 +513,30 @@ def get_goods_received_note_details(grn_names):
 	return result
 
 
-def get_time_and_action_summaries(against, against_ids):
+def get_dashboard_ta_resc_date_action():
+	"""Configured SD YRP Action whose Rescheduled Date is shown in the Planning Dashboard T&A Resc Date column."""
+	try:
+		value = frappe.db.get_single_value("SD YRP MRP Settings", "ta_rescheduled_date_action")
+	except Exception:
+		value = None
+	text = value.strip() if isinstance(value, str) else ""
+	return text or "DISPATCH"
+
+
+def get_time_and_action_summaries(against, against_ids, target_action=None):
 	"""{against_id: {name, status, expected_delivery, expected_action, next_action, last_action, last_rescheduled_date, last_actual_date}} for non-cancelled T&As.
 
 	Prefers an In Progress T&A over Completed/Frozen, then the newest creation. `next_action` is the first detail row (by idx)
 	without an `actual_date`. `last_action` is the last detail row (by idx) with an `actual_date`, along with its
-	`rescheduled_date` and `actual_date`.
+	`rescheduled_date` and `actual_date`. `expected_delivery` is the `rescheduled_date` (falling back to `date` when null)
+	of the configured T&A action (defaults to DISPATCH).
 	"""
 	names = list(dict.fromkeys(name for name in against_ids if name))
 	if not names:
 		return {}
+	configured_action = (
+		(target_action if target_action is not None else get_dashboard_ta_resc_date_action()) or ""
+	).strip().lower() or "dispatch"
 	tas = frappe.db.sql(
 		"""select name, against_id, status, end_date
 		from (
@@ -543,7 +557,7 @@ def get_time_and_action_summaries(against, against_ids):
 		return {}
 	chosen = {ta["against_id"]: ta for ta in tas}
 	details = frappe.db.sql(
-		"""select parent, action, date, rescheduled_date, actual_date, last_completed_rn, next_pending_rn, dispatch_rn
+		"""select parent, action, date, rescheduled_date, actual_date, last_completed_rn, next_pending_rn, resc_action_rn
 		from (
 			select parent, action, date, rescheduled_date, actual_date,
 				case when actual_date is not null then
@@ -558,48 +572,48 @@ def get_time_and_action_summaries(against, against_ids):
 						order by idx asc
 					)
 				end as next_pending_rn,
-				case when lower(trim(ifnull(action, ''))) = 'dispatch' then
+				case when lower(trim(ifnull(action, ''))) = %(target_action)s then
 					row_number() over (
-						partition by parent, case when lower(trim(ifnull(action, ''))) = 'dispatch' then 1 else 0 end
-						order by coalesce(actual_date, rescheduled_date, date) desc, idx desc
+						partition by parent, case when lower(trim(ifnull(action, ''))) = %(target_action)s then 1 else 0 end
+						order by coalesce(rescheduled_date, date) desc, idx desc
 					)
-				end as dispatch_rn
+				end as resc_action_rn
 			from `tabSD YRP Time and Action Detail`
 			where parenttype=%(parenttype)s and parentfield='details' and parent in %(parents)s
 		) ranked
-		where last_completed_rn = 1 or next_pending_rn = 1 or dispatch_rn = 1""",
-		{"parenttype": TIME_AND_ACTION, "parents": tuple(ta["name"] for ta in chosen.values())},
+		where last_completed_rn = 1 or next_pending_rn = 1 or resc_action_rn = 1""",
+		{
+			"parenttype": TIME_AND_ACTION,
+			"parents": tuple(ta["name"] for ta in chosen.values()),
+			"target_action": configured_action,
+		},
 		as_dict=True,
 	)
 	last_completed_by_parent = {}
 	next_pending_by_parent = {}
-	dispatch_row_by_parent = {}
+	resc_action_row_by_parent = {}
 	for detail in details:
 		if detail.get("last_completed_rn") == 1:
 			last_completed_by_parent[detail["parent"]] = detail
 		if detail.get("next_pending_rn") == 1:
 			next_pending_by_parent[detail["parent"]] = detail
-		if detail.get("dispatch_rn") == 1:
-			dispatch_row_by_parent[detail["parent"]] = detail
+		if detail.get("resc_action_rn") == 1:
+			resc_action_row_by_parent[detail["parent"]] = detail
 	result = {}
 	for target_id, ta in chosen.items():
 		last_completed = last_completed_by_parent.get(ta["name"])
 		next_pending = next_pending_by_parent.get(ta["name"])
-		dispatch_row = dispatch_row_by_parent.get(ta["name"])
+		resc_action_row = resc_action_row_by_parent.get(ta["name"])
 		expected_delivery = (
-			(
-				dispatch_row.get("actual_date")
-				or dispatch_row.get("rescheduled_date")
-				or dispatch_row.get("date")
-			)
-			if dispatch_row
+			(resc_action_row.get("rescheduled_date") or resc_action_row.get("date"))
+			if resc_action_row
 			else None
 		)
 		result[target_id] = {
 			"name": ta["name"],
 			"status": ta.get("status"),
 			"expected_delivery": get_iso_date(expected_delivery),
-			"expected_action": dispatch_row["action"] if dispatch_row else None,
+			"expected_action": resc_action_row["action"] if resc_action_row else None,
 			"next_action": next_pending["action"] if next_pending else None,
 			"last_action": last_completed["action"] if last_completed else None,
 			"last_rescheduled_date": get_iso_date(last_completed.get("rescheduled_date"))
@@ -610,9 +624,9 @@ def get_time_and_action_summaries(against, against_ids):
 	return result
 
 
-def get_ppo_time_and_action_summaries(production_orders):
+def get_ppo_time_and_action_summaries(production_orders, target_action=None):
 	"""{PPO: summary} for non-cancelled PPO T&As."""
-	return get_time_and_action_summaries(PPO, production_orders)
+	return get_time_and_action_summaries(PPO, production_orders, target_action=target_action)
 
 
 def get_item_names(items):

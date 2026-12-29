@@ -153,3 +153,14 @@ test("PPO-only T&A columns sort, group and export to CSV without lot quantity co
 	const poLabelCsv = dashboardCsv([taRows[1]], false, ppos, "ppo-only", { lotLabel: "PO" }).split("\n")
 	assert.equal(poLabelCsv[0], "#,PPO,PO,Item,Product Category,Status,PPO Qty,PPO Delivery Date,T&A Resc Date,T&A Status")
 })
+
+test("Grouped rows keep latest configured T&A rescheduled date across lots", () => {
+	const multiLot = [
+		lot({ lot: "L-A", ppo: "PPO-1", ta_expected_delivery: "2027-01-12", ta_expected_action: "SEWING" }),
+		lot({ lot: "L-B", ppo: "PPO-1", ta_expected_delivery: "2027-01-18", ta_expected_action: "SEWING" }),
+		lot({ lot: "L-C", ppo: "PPO-1", ta_expected_delivery: null, ta_expected_action: null }),
+	]
+	const grouped = groupDashboardRows(multiLot)[0]
+	assert.equal(grouped.ta_expected_delivery, "2027-01-18")
+	assert.equal(grouped.ta_expected_action, "SEWING")
+})

@@ -677,11 +677,11 @@ export function formatPrintCell(row, key, { ppos = {}, tableMode = "default", is
 		}
 		case "ppo_qty": {
 			if (isPpoOnlyView) {
-				if (ppoPieces != null) return { lines: [formatQuantity(ppoPieces)], sub: "", isNowrap: true, isNumber: true }
+				if (ppoPieces != null) return { lines: [formatQuantity(ppoPieces)], sub: "Pcs", isNowrap: true, isNumber: true }
 				return { lines: ["—"], isMuted: true, isNumber: true }
 			}
 			if (unlinkedNoQty) {
-				if (ppoPieces != null) return { lines: [`${formatQuantity(ppoPieces)} / —`], sub: "", isNowrap: true, isNumber: true }
+				if (ppoPieces != null) return { lines: [`${formatQuantity(ppoPieces)} / —`], sub: "Pcs", isNowrap: true, isNumber: true }
 				return { lines: ["—"], isMuted: true, isNumber: true }
 			}
 			const left = row.ppo_qty != null ? formatQuantity(row.ppo_qty) : "—"
@@ -775,7 +775,7 @@ function formatTotalCell(rows, key, { ppos = {}, tableMode = "default" } = {}) {
 				const withPieces = rows.filter((row) => (row.ppo_qty ?? ppos[row.ppo]?.pieces) != null)
 				if (!withPieces.length) return { lines: [""], isNumber: true }
 				const pieces = sumField(withPieces, (row) => row.ppo_qty ?? ppos[row.ppo]?.pieces)
-				return { lines: [formatQuantity(pieces)], sub: "", isNowrap: true, isNumber: true }
+				return { lines: [formatQuantity(pieces)], sub: "Pcs", isNowrap: true, isNumber: true }
 			}
 			const ppoValue = (row) => (row.ppo_qty != null ? row.ppo_qty : (isUnlinkedNoQty(row) ? (ppos[row.ppo]?.pieces ?? null) : null))
 			const hasPpoQty = rows.some((row) => ppoValue(row) != null)

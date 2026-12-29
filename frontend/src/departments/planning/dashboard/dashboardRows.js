@@ -32,11 +32,12 @@ export const TA_STATUS_TONE = {
 export const SUMMED_FIELDS = ["ppo_qty", "qty", "cut", "stitch", "packed", "dispatch", "balance"]
 export const DASHBOARD_FILTERS = ["ppo", "lot", "item", "product_category", "location", "status"]
 
-/** Returns the unit label to show under Total Delivered / Total Received (hides pcs, keeps Kg). */
+/** Returns the unit label to show under Total Delivered / Total Received (formats pcs as Pcs, keeps Kg). */
 export function visibleProcessUom(uom) {
 	if (!uom) return ""
 	const text = String(uom).trim()
-	return text.toLowerCase() === "pcs" ? "" : text
+	if (!text) return ""
+	return text.toLowerCase() === "pcs" ? "Pcs" : text
 }
 
 const sum = (rows, pick) => rows.reduce((total, row) => total + (Number(pick(row)) || 0), 0)

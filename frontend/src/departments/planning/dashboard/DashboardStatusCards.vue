@@ -20,8 +20,8 @@
 			>
 				<LotStatusPill :status="card.status" />
 				<span class="pd-status-card__metrics">
-					<b>{{ formatQuantity(card.count) }}</b>
-					<small class="pd-status-card__qty">{{ formatQuantity(card.pieces) }}</small>
+					<b>{{ formatQuantity(card.count) }} <span class="pd-status-card__unit">Lot</span></b>
+					<small class="pd-status-card__qty">{{ formatQuantity(card.pieces) }} Pcs</small>
 				</span>
 			</button>
 		</div>

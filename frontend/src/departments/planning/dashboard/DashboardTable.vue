@@ -61,11 +61,11 @@
 							<span v-else class="pd-muted">—</span>
 						</td>
 						<td v-if="isPpoOnlyView" class="pd-number" data-col="ppo_qty">
-							<template v-if="ppoPieces(row) != null">{{ formatQuantity(ppoPieces(row)) }}</template>
+							<template v-if="ppoPieces(row) != null">{{ formatQuantity(ppoPieces(row)) }}<small class="pd-sub">Pcs</small></template>
 							<span v-else class="pd-muted">—</span>
 						</td>
 						<td v-else-if="isUnlinkedNoQty(row)" class="pd-number" data-col="ppo_qty">
-							<template v-if="ppoPieces(row) != null">{{ formatQuantity(ppoPieces(row)) }} / —</template>
+							<template v-if="ppoPieces(row) != null">{{ formatQuantity(ppoPieces(row)) }} / —<small class="pd-sub">Pcs</small></template>
 							<span v-else class="pd-muted">—</span>
 						</td>
 						<td v-else class="pd-number" data-col="ppo_qty">
@@ -255,7 +255,7 @@ const TA_STATUS_COLUMN = {
 	label: "T&A Status",
 	title: "Next pending Time and Action step, Completed when all steps are done, or T&A Not Created",
 }
-const TA_EXPECTED_COLUMN = { key: "ta_expected_delivery", label: "T&A Resc Date", isDate: true, title: "Latest Dispatch date on the Time and Action" }
+const TA_EXPECTED_COLUMN = { key: "ta_expected_delivery", label: "T&A Resc Date", isDate: true, title: "Rescheduled Date of the configured T&A action in SD YRP MRP Settings (defaults to DISPATCH)" }
 const DELIVERY_COLUMN = { key: "delivery", label: "PPO Delivery Date", isDate: true, title: "Delivery Date on the PPO" }
 const PACKED_DISPATCHED_COLUMN = {
 	key: "dispatch",

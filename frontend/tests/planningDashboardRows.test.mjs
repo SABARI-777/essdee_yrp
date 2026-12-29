@@ -29,6 +29,7 @@ import {
 	statusTone,
 	taStatusTone,
 	tileDrill,
+	visibleProcessUom,
 } from "../src/departments/planning/dashboard/dashboardRows.js"
 import { windowRows } from "../src/departments/planning/dashboard/rowWindow.js"
 import { dashboardTiles } from "../src/departments/planning/dashboard/summaryCards.js"
@@ -551,15 +552,24 @@ test("every status filter preserves the exact same canonical column order", () =
 	}
 })
 
-test("DashboardTable renders renamed columns, date-only Last DC/GRN with hover, no Posting Date/pcs labels, and clean T&A Resc Date", () => {
+test("DashboardTable renders renamed columns, date-only Last DC/GRN with hover, Pcs sublabels, Lot/Pcs on cards, and configurable T&A Resc Date tooltip", () => {
+	assert.equal(visibleProcessUom("pcs"), "Pcs")
+	assert.equal(visibleProcessUom("PCS"), "Pcs")
+	assert.equal(visibleProcessUom("Pcs"), "Pcs")
+	assert.equal(visibleProcessUom("Kg"), "Kg")
+	assert.equal(visibleProcessUom(""), "")
+	assert.equal(visibleProcessUom(null), "")
+
 	const tableSource = readFileSync(new URL("../src/departments/planning/dashboard/DashboardTable.vue", import.meta.url), "utf8")
 	assert.doesNotMatch(tableSource, /Last Action Resc Date|Last Resc Date|Delivery Date \(PPO\)/)
 	assert.doesNotMatch(tableSource, /data-posting-date|Posting Date/)
-	assert.doesNotMatch(tableSource, /<small class="pd-sub">pcs<\/small>/)
+	assert.match(tableSource, /\{\{ formatQuantity\(ppoPieces\(row\)\) \}\}<small class="pd-sub">Pcs<\/small>/)
+	assert.match(tableSource, /\{\{ formatQuantity\(ppoPieces\(row\)\) \}\} \/ —<small class="pd-sub">Pcs<\/small>/)
 	assert.doesNotMatch(tableSource, /<small class="pd-sub">boxes<\/small>/)
 	assert.match(tableSource, /visibleProcessUom\(row\.process_delivered_uom\)/)
 	assert.match(tableSource, /visibleProcessUom\(row\.process_received_uom\)/)
 	assert.match(tableSource, /key:\s*"ta_expected_delivery",\s*label:\s*"T&A Resc Date"/)
+	assert.match(tableSource, /Rescheduled Date of the configured T&A action in SD YRP MRP Settings \(defaults to DISPATCH\)/)
 	assert.match(tableSource, /key:\s*"delivery",\s*label:\s*"PPO Delivery Date"/)
 	assert.match(tableSource, /key:\s*"last_dc",\s*label:\s*"Last DC Date",\s*isDate:\s*true/)
 	assert.match(tableSource, /key:\s*"last_grn",\s*label:\s*"Last GRN Date",\s*isDate:\s*true/)
@@ -577,8 +587,9 @@ test("DashboardTable renders renamed columns, date-only Last DC/GRN with hover, 
 	const statusCardsSource = readFileSync(new URL("../src/departments/planning/dashboard/DashboardStatusCards.vue", import.meta.url), "utf8")
 	const cardButtonBlock = statusCardsSource.match(/<button[\s\S]*?<\/button>/)?.[0] || ""
 	assert.match(cardButtonBlock, /pd-status-card__metrics/)
-	assert.match(cardButtonBlock, /pd-status-card__qty/)
-	assert.doesNotMatch(cardButtonBlock, /\blots?\b|\bpcs\b|card\.caption|card\.ppoCaption/i)
+	assert.match(cardButtonBlock, /pd-status-card__unit">Lot<\/span>/)
+	assert.match(cardButtonBlock, /pd-status-card__qty">\{\{ formatQuantity\(card\.pieces\) \}\} Pcs<\/small>/)
+	assert.doesNotMatch(cardButtonBlock, /card\.caption|card\.ppoCaption/)
 })
 
 test("PPO and Lot clicks drill into PPO Tracking on plain click and open directly on Ctrl/Cmd+Click", () => {
