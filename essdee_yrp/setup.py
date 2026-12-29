@@ -38,6 +38,7 @@ MRP_SCHEMA_ROLES = (
 	"IE Manager",
 	"IE User",
 	"Merch Manager",
+	"Simple Cutting User",
 	"Store Manager",
 	"T & A Admin",
 	"T & A Manager",
@@ -562,7 +563,10 @@ def ensure_yrp_production_order_settings():
 
 
 def ensure_work_entry_operations():
-	"""Seed the default Work Entry Operations idempotently."""
+	"""Seed the default Work Entry Operations and Folding Lot 'Sample Item' idempotently."""
+	from essdee_yrp.hr.work_entry import ensure_folding_sample_item
+
+	ensure_folding_sample_item()
 	if not frappe.db.exists("DocType", "SD YRP Work Entry Operation"):
 		return
 	for operation in DEFAULT_WORK_ENTRY_OPERATIONS:

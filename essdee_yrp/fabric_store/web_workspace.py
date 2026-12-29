@@ -20,8 +20,8 @@ from yrp.yrp.doctype.yrp_delivery_challan.yrp_delivery_challan import (
 )
 from yrp.yrp.doctype.yrp_goods_received_note.yrp_goods_received_note import (
 	get_purchase_order_defaults,
-	make_grn_completion,
 )
+from essdee_yrp.loose_piece_grn import make_grn_completion
 from yrp.yrp.doctype.yrp_purchase_order.yrp_purchase_order import apply_price_details
 
 from essdee_yrp.api.work_order import fetch_summary_details
@@ -953,6 +953,11 @@ def save_stock_operation(
 			if not submit:
 				frappe.throw(_("Completion Stock Entries can only be reviewed and submitted here."))
 			frappe.has_permission(doctype, ptype="submit", doc=doc, throw=True)
+			if doc.get("against_id"):
+				from essdee_yrp.dc_weight_excess import apply_completion_weight_edits
+
+				if apply_completion_weight_edits(doc, item_details):
+					doc.save()
 			doc.submit()
 			return get_document(doctype, doc.name)
 	else:

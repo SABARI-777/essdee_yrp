@@ -48,7 +48,7 @@ from essdee_yrp.secondary_uom.ledger import make_sl_entries
 from essdee_yrp.sewing.plan import is_sewing_work_order
 
 QTY_TOLERANCE = 0.0001
-STOCK_ROW_TABLES = ("items", "correction_items")
+STOCK_ROW_TABLES = ("items", "correction_items", "sd_loose_piece_items")
 STOCK_ROW_FIELDS = (
 	"item_variant",
 	"quantity",
@@ -236,6 +236,9 @@ class EssdeeGoodsReceivedNote(GoodsReceivedNote):
 		super().set_item_defaults()
 		_set_purchase_order_row_uom(self)
 		_set_dynamic_packing_piece_uom(self)
+		from essdee_yrp.loose_piece_grn import set_loose_piece_item_defaults
+
+		set_loose_piece_item_defaults(self)
 
 	def before_submit(self):
 		self.validate_supplier_document_no()
@@ -276,7 +279,6 @@ class EssdeeGoodsReceivedNote(GoodsReceivedNote):
 						work_order_doc=self.flags.cloth_execution_locked_work_order,
 					)
 			else:
-
 				def calculate_plan():
 					return _calculate_new_consumption_plan(self, plan_kind)
 
@@ -287,6 +289,7 @@ class EssdeeGoodsReceivedNote(GoodsReceivedNote):
 				not plan
 				and plan_kind != "manual"
 				and any(flt(row.get("stock_qty") or row.get("quantity")) > 0 for row in self.get("items") or [])
+				and not _is_simple_cutting_without_fabric(self)
 			):
 				frappe.throw(_empty_consumption_plan_message(self, plan_kind))
 			from essdee_yrp.fabric_grn import load_submitted_consumption_plan, populate_grn_deliverables
@@ -305,6 +308,10 @@ class EssdeeGoodsReceivedNote(GoodsReceivedNote):
 		return super().before_submit()
 
 	def before_cancel(self):
+		if self.get("sd_fg_stock_entry"):
+			self.ignore_linked_doctypes = tuple(
+				{*tuple(getattr(self, "ignore_linked_doctypes", ()) or ()), "SD YRP FG Stock Entry"}
+			)
 		from essdee_yrp.finishing.grn import validate_packing_cancellation
 
 		validate_packing_cancellation(self)
@@ -331,7 +338,11 @@ class EssdeeGoodsReceivedNote(GoodsReceivedNote):
 			from essdee_yrp.fabric_grn import load_submitted_consumption_plan
 
 			self.flags.essdee_mapped_consumption = load_submitted_consumption_plan(self)
-		return super().before_cancel()
+		result = super().before_cancel()
+		from essdee_yrp.grn_fg_stock import cancel_fg_stock_entry_for_grn
+
+		cancel_fg_stock_entry_for_grn(self)
+		return result
 
 	def on_submit(self):
 		plan = self.flags.get("essdee_mapped_consumption")
@@ -347,6 +358,9 @@ class EssdeeGoodsReceivedNote(GoodsReceivedNote):
 				kwargs["work_order_doc"] = self.flags.cloth_execution_locked_work_order
 			apply_work_order_stock_update(self.against_id, plan, **kwargs)
 		self._enqueue_repost_if_mapped()
+		from essdee_yrp.grn_fg_stock import create_fg_stock_entry_for_grn
+
+		create_fg_stock_entry_for_grn(self)
 
 	def on_cancel(self):
 		plan = self.flags.get("essdee_mapped_consumption")
@@ -363,6 +377,23 @@ class EssdeeGoodsReceivedNote(GoodsReceivedNote):
 			apply_work_order_stock_update(self.against_id, plan, **kwargs)
 		self._enqueue_repost_if_mapped()
 
+	def validate_has_received_quantity(self):
+		if self.docstatus == 1 and not (
+			self.get("items") or self.get("correction_items") or self.get("sd_loose_piece_items")
+		):
+			frappe.throw(
+				_("Enter a received quantity greater than zero for at least one row before submitting.")
+			)
+
+	def calculate_totals(self):
+		super().calculate_totals()
+		loose_rows = self.get("sd_loose_piece_items") or []
+		if loose_rows:
+			self.total_received_quantity = flt(self.total_received_quantity) + sum(
+				flt(row.quantity) for row in loose_rows
+			)
+			self.total = flt(self.total) + sum(flt(row.amount) for row in loose_rows)
+
 	def validate_items(self):
 		"""Allow every Essdee GRN to use one physical warehouse as both endpoints.
 
@@ -372,9 +403,13 @@ class EssdeeGoodsReceivedNote(GoodsReceivedNote):
 		the warehouse-inequality rejection and retain the mandatory warehouse,
 		item, and positive-quantity gates.
 		"""
+		from essdee_yrp.loose_piece_grn import validate_loose_piece_items
+
 		same_warehouse = bool(self.from_warehouse and self.from_warehouse == self.to_warehouse)
 		if not same_warehouse:
-			return super().validate_items()
+			super().validate_items()
+			validate_loose_piece_items(self)
+			return
 
 		self.validate_has_received_quantity()
 		if self.against == "YRP Work Order" and not self.from_warehouse:
@@ -386,6 +421,7 @@ class EssdeeGoodsReceivedNote(GoodsReceivedNote):
 				frappe.throw(_("Row {0}: Item Variant is required.").format(row.idx))
 			if flt(row.quantity) <= 0:
 				frappe.throw(_("Row {0}: Quantity must be greater than zero.").format(row.idx))
+		validate_loose_piece_items(self)
 
 	def validate_source_pending(self):
 		if self.get("additional_grn"):
@@ -452,8 +488,13 @@ class EssdeeGoodsReceivedNote(GoodsReceivedNote):
 		_update_returned_deliverables(self, cancel=cancel)
 
 	def make_stock_ledger_entries(self, cancel=False):
+		from essdee_yrp.loose_piece_grn import make_loose_piece_stock_ledger_entries
+
 		if not self._is_essdee_return():
-			return super().make_stock_ledger_entries(cancel=cancel)
+			if self.get("items") or self.get("correction_items"):
+				super().make_stock_ledger_entries(cancel=cancel)
+			make_loose_piece_stock_ledger_entries(self, cancel=cancel)
+			return
 		make_sl_entries(
 			_return_stock_ledger_entries(self, cancel=cancel),
 			cancel=cancel,
@@ -731,6 +772,14 @@ def _set_dynamic_packing_piece_uom(grn):
 		row.amount = flt(row.stock_qty) * flt(row.rate)
 
 
+def _is_simple_cutting_without_fabric(grn):
+	"""A Simple Cutting entry may record cut panels without weighing the fabric it used."""
+	laysheet = grn.get("cutting_laysheet")
+	if not laysheet or not frappe.db.get_value("SD YRP Cutting LaySheet", laysheet, "is_simple_cutting"):
+		return False
+	return not frappe.db.get_value("SD YRP Cutting LaySheet", laysheet, "total_used_weight")
+
+
 def _new_consumption_plan_kind(grn):
 	"""Return the exact Essdee planner for a regular new Work Order receipt."""
 	if (
@@ -741,6 +790,8 @@ def _new_consumption_plan_kind(grn):
 		or grn.get("additional_grn")
 		or grn.get("from_closed_wo_sewing_details")
 	):
+		return None
+	if not (grn.get("items") or []) and (grn.get("sd_loose_piece_items") or []):
 		return None
 	from essdee_yrp.folding_lot import is_folding_lot
 

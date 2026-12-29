@@ -223,6 +223,9 @@ export function pickBestRate(records = []) {
 	const sorted = [...records].sort((a, b) => {
 		const rankDiff = (RATE_RANK[a?.status] ?? 9) - (RATE_RANK[b?.status] ?? 9)
 		if (rankDiff !== 0) return rankDiff
+		const aPcs = String(a?.uom || "Pcs").trim() === "Pcs" ? 0 : 1
+		const bPcs = String(b?.uom || "Pcs").trim() === "Pcs" ? 0 : 1
+		if (aPcs !== bPcs) return aPcs - bPcs
 		const aTime = String(a?.decided_on || a?.requested_on || a?.modified || "")
 		const bTime = String(b?.decided_on || b?.requested_on || b?.modified || "")
 		return bTime.localeCompare(aTime)
@@ -312,6 +315,11 @@ export function getCuttingUomFactor(uom) {
 	return String(uom || "Pcs").trim() === "Dozen" ? 1 / 12 : 1
 }
 
+export function cuttingDisplayQty(qty, uom = "Pcs") {
+	const raw = toNumber(qty)
+	return String(uom || "Pcs").trim() === "Dozen" ? round2(raw / 12) : round2(raw)
+}
+
 export function getUomFactor(uom, lotMeta = null) {
 	const u = String(uom || "Pcs").trim() || "Pcs"
 	if (u === "Dozen") return 12
@@ -374,13 +382,17 @@ export function computeRowAmount(row = {}, options = {}) {
 	return round2(qty * factor * rate)
 }
 
-export function formatQtyByUom(rows = []) {
+export function formatQtyByUom(rows = [], { isCutting = false } = {}) {
 	const byUom = {}
 	for (const row of rows || []) {
 		if (!row) continue
-		const q = toNumber(row?.qty)
-		if (!q) continue
+		const rawQty = toNumber(row?.qty)
+		if (!rawQty) continue
 		const u = String(row?.uom || "Pcs").trim() || "Pcs"
+		const rowIsCutting = isCutting || row?.operation === "Cutting"
+		const q = rowIsCutting && u === "Dozen"
+			? (row?.displayQty != null ? toNumber(row.displayQty) : cuttingDisplayQty(rawQty, u))
+			: rawQty
 		byUom[u] = round2((byUom[u] || 0) + q)
 	}
 	const parts = Object.entries(byUom).map(([uom, val]) => `${formatQty(val)} ${uom}`)
@@ -589,7 +601,9 @@ export function collectUnapprovedRates(rows = [], rateMap = null) {
 		if (!row?.operation || !row?.item) continue
 		const uom = String(row.uom || "Pcs").trim() || "Pcs"
 		const rec = row.operation === "Cutting"
-			? lookupCuttingRate(rateMap, row.item, row.uom)
+			? (row.uomExplicit
+				? lookupRate(rateMap, row.item, "Cutting", uom)
+				: lookupCuttingRate(rateMap, row.item, row.uom))
 			: lookupRate(rateMap, row.item, row.operation, uom)
 		if (approvedRateValue(rec) !== null) continue
 		const resolvedUom = rec?.uom || uom
@@ -633,14 +647,21 @@ export function validateManualDoc(doc = {}, combinations = [], rateMap = null, {
 
 export function groupCuttingRows(rows = [], rateMap = null) {
 	const enriched = (rows || []).map((row, idx) => {
-		const rec = rateMap ? lookupCuttingRate(rateMap, row.item, row.uom) : (row.rate_info || null)
+		const explicitUom = Boolean(row?.uomExplicit)
+		const targetUom = String(row?.uom || "Pcs").trim() || "Pcs"
+		const rec = rateMap
+			? (explicitUom
+				? lookupRate(rateMap, row.item, "Cutting", targetUom)
+				: lookupCuttingRate(rateMap, row.item, row.uom))
+			: (row.rate_info || null)
 		const approved = approvedRateValue(rec)
 		const rate = approved !== null ? approved : null
-		const uom = String(rec?.uom || row.uom || "Pcs").trim() || "Pcs"
+		const uom = explicitUom ? targetUom : (String(rec?.uom || row.uom || "Pcs").trim() || "Pcs")
 		const factor = getCuttingUomFactor(uom)
 		const qty = toNumber(row.qty)
+		const displayQty = cuttingDisplayQty(qty, uom)
 		const amount = rate !== null ? (uom === "Dozen" ? round2((rate / 12) * qty) : round2(rate * qty)) : null
-		return { ...row, uom, uom_factor: factor, _idx: idx, rateRecord: rec, rate, amount }
+		return { ...row, uom, uomExplicit: explicitUom, uom_factor: factor, _idx: idx, rateRecord: rec, rate, displayQty, amount }
 	})
 
 	const orderKey = (r) => `${r.employee || "ZZZ"}|${r.cutter || ""}`
@@ -678,7 +699,7 @@ export function groupCuttingRows(rows = [], rateMap = null) {
 		return {
 			...g,
 			qtySum,
-			qtyByUom: formatQtyByUom(g.items),
+			qtyByUom: formatQtyByUom(g.items, { isCutting: true }),
 			rateSum,
 			amountSum,
 		}
@@ -689,7 +710,7 @@ export function groupCuttingRows(rows = [], rateMap = null) {
 	const grandAmount = round2(enriched.reduce((s, r) => s + toNumber(r.amount), 0))
 	const unlinkedCutters = groups.filter((g) => !g.linked).map((g) => g.cutter)
 	const missingRates = collectUnapprovedRates(
-		enriched.map((r) => ({ item: r.item, operation: "Cutting", uom: r.uom })),
+		enriched.map((r) => ({ item: r.item, operation: "Cutting", uom: r.uom, uomExplicit: r.uomExplicit })),
 		rateMap,
 	)
 
@@ -698,7 +719,7 @@ export function groupCuttingRows(rows = [], rateMap = null) {
 		groups,
 		cutterCount: groups.length,
 		grandQty,
-		grandQtyByUom: formatQtyByUom(enriched),
+		grandQtyByUom: formatQtyByUom(enriched, { isCutting: true }),
 		grandRateSum,
 		grandAmount,
 		unlinkedCutters,

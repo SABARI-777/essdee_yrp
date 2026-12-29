@@ -231,21 +231,26 @@
 											</span>
 										</td>
 										<td>
-											<span>{{ item.uom || "Pcs" }}</span>
+											<Select
+												:model-value="item.uom || 'Pcs'"
+												:options="cuttingUomList"
+												size="small"
+												class="we-uom-select"
+												:aria-label="`UOM for ${item.item}`"
+												@update:model-value="(val) => onRowUomChange(item._idx, val)"
+											/>
 										</td>
-										<td class="we-r we-num"><strong>{{ formatQty(item.qty) }}</strong></td>
+										<td
+											class="we-r we-num"
+											:title="item.uom === 'Dozen' ? `${formatQty(item.qty)} Pcs = ${formatQty(item.displayQty)} Dozen` : undefined"
+										>
+											<strong>{{ formatQty(item.displayQty) }}</strong>
+										</td>
 										<td class="we-r we-num">
 											<template v-if="item.rate !== null">
 												<span
-													:title="item.uom === 'Dozen' ? `Dozen rate ${formatCurrency(item.rate)} = ₹${(Number(item.rate) / 12).toFixed(2)} / Pcs` : undefined"
+													:title="item.uom === 'Dozen' ? `${formatCurrency(item.rate)} / Dozen` : undefined"
 												>{{ formatCurrency(item.rate) }}</span>
-												<div
-													v-if="item.uom === 'Dozen'"
-													class="we-cell-cap"
-													:title="`Dozen rate ${formatCurrency(item.rate)} = ₹${(Number(item.rate) / 12).toFixed(2)} / Pcs`"
-												>
-													(₹{{ (Number(item.rate) / 12).toFixed(2) }}/Pcs)
-												</div>
 											</template>
 											<template v-else-if="item.rateRecord?.status === 'Pending'">
 												<Tag severity="warn" value="Pending approval" />
@@ -365,14 +370,14 @@ import {
 	submitCuttingBatch,
 } from "./workEntryApi.js"
 import {
+	CUTTING_UOM_OPTIONS,
 	UNIT_OPTIONS,
-	UOM_OPTIONS,
 	findAdjacentEntry,
 	formatCurrency,
 	formatDdmmyyyy,
 	formatQty,
 	groupCuttingRows,
-	lookupCuttingRate,
+	lookupRate,
 	readWorkEntryNavSequence,
 	resolveAllowedDesignations,
 	round2,
@@ -449,7 +454,12 @@ const confirmState = ref({
 })
 
 const unitList = computed(() => (context.value?.units?.length ? context.value.units : UNIT_OPTIONS))
-const uomList = computed(() => (context.value?.uoms?.length ? context.value.uoms : UOM_OPTIONS))
+const cuttingUomList = computed(() => {
+	const raw = context.value?.cutting_uoms?.length ? context.value.cutting_uoms : CUTTING_UOM_OPTIONS
+	const allowed = new Set(CUTTING_UOM_OPTIONS)
+	const filtered = raw.filter((u) => allowed.has(u))
+	return filtered.length ? filtered : [...CUTTING_UOM_OPTIONS]
+})
 const canDelete = computed(() => Boolean(context.value?.can_delete_entries ?? context.value?.is_manager))
 const navSequence = ref([])
 const adjacentEntries = computed(() => findAdjacentEntry(navSequence.value, draftName.value))
@@ -592,6 +602,7 @@ async function fetchProduction(targetDate = null) {
 					item: r.item || "",
 					item_name: r.item_name || "",
 					uom: r.uom || r.rate_info?.uom || "Pcs",
+					uomExplicit: true,
 					qty: toNumber(r.qty),
 					laysheets: r.laysheets || [],
 					rate_info: r.rate_info || null,
@@ -618,17 +629,19 @@ function onLocationChange() {
 function onRowUomChange(rowIndex, nextUom) {
 	if (rows.value[rowIndex]) {
 		rows.value[rowIndex].uom = nextUom || "Pcs"
+		rows.value[rowIndex].uomExplicit = true
 		dirty.value = true
 	}
 }
 
 function openRequestRate(item) {
-	const rec = lookupCuttingRate(rateMap.value, item.item, item.uom)
+	const selectedUom = String(item.uom || "Pcs").trim() || "Pcs"
+	const rec = lookupRate(rateMap.value, item.item, "Cutting", selectedUom)
 	rateDialogRecord.value = rec
 	rateDialogPrefill.value = {
 		item: item.item,
 		operation: "Cutting",
-		uom: rec?.uom || item.uom || "Pcs",
+		uom: selectedUom,
 	}
 	rateDialogVisible.value = true
 }
@@ -828,6 +841,7 @@ async function init() {
 						item: d.item || "",
 						item_name: d.item_name || "",
 						uom: d.uom || "Pcs",
+						uomExplicit: true,
 						qty: toNumber(d.qty),
 					}
 				})

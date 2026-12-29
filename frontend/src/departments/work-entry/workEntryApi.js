@@ -1,6 +1,7 @@
 import { callMethod, callRead } from "../../api/frappe.js"
 
 const WORK_ENTRY = "essdee_yrp.hr.work_entry"
+const WORK_ENTRY_REPORT = "essdee_yrp.hr.work_entry_report"
 
 export function getWorkEntryContext(departmentScope = "") {
 	const params = {}
@@ -167,5 +168,12 @@ export async function searchHrEmployees(txt = "", pageLength = 25, designations 
 		params.designations = designations
 	}
 	const rows = await callRead(`${WORK_ENTRY}.search_hr_employees`, params)
+	return Array.isArray(rows) ? rows : []
+}
+
+export async function searchWorkEntryReportEmployees(txt = "", departmentScope = "", pageLength = 25) {
+	const params = { txt, page_length: pageLength }
+	if (departmentScope) params.department_scope = departmentScope
+	const rows = await callRead(`${WORK_ENTRY_REPORT}.search_work_entry_report_employees`, params)
 	return Array.isArray(rows) ? rows : []
 }

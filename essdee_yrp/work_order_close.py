@@ -2,7 +2,7 @@
 
 import frappe
 from frappe import _
-from frappe.utils import escape_html, flt, nowdate, nowtime
+from frappe.utils import cint, escape_html, flt, nowdate, nowtime
 from yrp.stock.job_worker_variant import get_job_worker_stock_variant
 from yrp.stock.shortage import get_stock_qty_precision
 from yrp.yrp.doctype.yrp_work_order.yrp_work_order import (
@@ -42,6 +42,9 @@ def close_work_order(
 	close_reason=None,
 	close_other_reason=None,
 	close_remarks=None,
+	no_stock_reduce=None,
+	keep_remaining_by_row=None,
+	keep_secondary_by_row=None,
 ):
 	"""Close with full actual excess usage or fail without clipping stock."""
 	from yrp.stock.stock_ledger import enqueue_voucher_repost
@@ -71,6 +74,9 @@ def close_work_order(
 	if doc.open_status == "Close":
 		return _close_result(doc.name, "Close")
 
+	if no_stock_reduce is not None:
+		doc.no_stock_reduce = cint(no_stock_reduce)
+
 	# Bulk Close closes directly; its endpoint owns the permission check.
 	is_bulk_close = bool(frappe.flags.get("work_order_bulk_close"))
 	if not is_bulk_close and not _is_wo_close_manager(throw_if_missing=True):
@@ -92,52 +98,80 @@ def close_work_order(
 
 	_validate_wo_close(doc)
 	_validate_internal_transfers_complete(doc.name)
-	warehouse = _get_warehouse_for_supplier(doc.supplier)
-	if not warehouse:
-		frappe.throw(_("No active Warehouse found for supplier {0}.").format(doc.supplier))
+	keep_map = frappe.parse_json(keep_remaining_by_row) if isinstance(keep_remaining_by_row, str) else (keep_remaining_by_row or {})
+	if not isinstance(keep_map, dict):
+		keep_map = {}
+	keep_secondary_map = (
+		frappe.parse_json(keep_secondary_by_row)
+		if isinstance(keep_secondary_by_row, str)
+		else (keep_secondary_by_row or {})
+	)
+	if not isinstance(keep_secondary_map, dict):
+		keep_secondary_map = {}
+	no_stock_reduce_flag = bool(cint(doc.get("no_stock_reduce")))
+	skip_stock_reduce = no_stock_reduce_flag and not keep_map and not keep_secondary_map
 
 	posting_date = nowdate()
 	posting_time = nowtime()
 	precision = get_stock_qty_precision()
-	bucket_state = frappe._dict(remaining={}, deliverable_rows={}, overconsumed={}, stock_update={})
+	entries = []
+	excess_plans = []
+	se_consumed_plans = []
+	warehouse = None
 
-	entries, excess_plans = _build_deliverable_write_offs(
-		doc,
-		warehouse,
-		posting_date,
-		posting_time,
-		precision,
-		bucket_state,
-		get_conversion_factor,
-		get_stock_balance,
-	)
-	se_entries, se_transfer_plans = build_transfer_stock_entry_write_offs(
-		doc,
-		warehouse,
-		posting_date,
-		posting_time,
-		precision,
-		bucket_state,
-		get_stock_balance,
-	)
-	entries.extend(se_entries)
-	excess_plans.extend(se_transfer_plans)
+	if not skip_stock_reduce:
+		warehouse = _get_warehouse_for_supplier(doc.supplier)
+		if not warehouse:
+			frappe.throw(_("No active Warehouse found for supplier {0}.").format(doc.supplier))
 
-	ledger_result = make_sl_entries(entries, return_details=True, force_inline=True)
-	for plan in excess_plans:
-		detail = ledger_result["entries"].get(plan["result_key"])
-		if not detail:
-			frappe.throw(
-				_("Could not calculate actual excess-usage value for {0}.").format(
-					plan["item_variant"]
-				)
+		bucket_state = frappe._dict(remaining={}, deliverable_rows={}, overconsumed={}, stock_update={})
+
+		entries, excess_plans = _build_deliverable_write_offs(
+			doc,
+			warehouse,
+			posting_date,
+			posting_time,
+			precision,
+			bucket_state,
+			get_conversion_factor,
+			get_stock_balance,
+			keep_map=keep_map,
+		)
+		if not no_stock_reduce_flag:
+			se_entries, se_transfer_plans = build_transfer_stock_entry_write_offs(
+				doc,
+				warehouse,
+				posting_date,
+				posting_time,
+				precision,
+				bucket_state,
+				get_stock_balance,
 			)
-		plan["ledger_detail"] = detail
-		_record_excess_usage(doc, plan)
-		if plan.get("deliverable"):
-			plan["deliverable"].stock_update = flt(plan["deliverable"].stock_update) + flt(plan["quantity"])
+			entries.extend(se_entries)
+			excess_plans.extend(se_transfer_plans)
 
-	se_consumed_plans = get_consumed_stock_entry_plans(doc, warehouse)
+		if entries or not no_stock_reduce_flag:
+			sle_kwargs = {"return_details": True, "force_inline": True}
+			if keep_secondary_map:
+				sle_kwargs["keep_secondary_by_detail"] = keep_secondary_map
+			ledger_result = make_sl_entries(entries, **sle_kwargs)
+			for plan in excess_plans:
+				detail = ledger_result["entries"].get(plan["result_key"])
+				if not detail:
+					frappe.throw(
+						_("Could not calculate actual excess-usage value for {0}.").format(
+							plan["item_variant"]
+						)
+					)
+				plan["ledger_detail"] = detail
+				_record_excess_usage(doc, plan)
+				if plan.get("deliverable"):
+					plan["deliverable"].stock_update = flt(plan["deliverable"].stock_update) + flt(
+						plan["quantity"]
+					)
+
+		if not no_stock_reduce_flag:
+			se_consumed_plans = get_consumed_stock_entry_plans(doc, warehouse)
 
 	_apply_close_details(doc, "Close", None, other_reason, close_remarks)
 	doc.sd_close_reason = selected_reason
@@ -145,18 +179,21 @@ def close_work_order(
 	doc.is_delivered = 1
 	doc.total_quantity = 0
 	doc.save(ignore_permissions=True)
-	write_off_correction_stock(doc)
+	if not no_stock_reduce_flag:
+		write_off_correction_stock(doc)
 
-	_post_close_valuations_and_comments(doc, warehouse, excess_plans, se_consumed_plans, posting_date)
+	if not skip_stock_reduce and (excess_plans or se_consumed_plans or not no_stock_reduce_flag):
+		_post_close_valuations_and_comments(doc, warehouse, excess_plans, se_consumed_plans, posting_date)
 	close_voucher_reservations("YRP Work Order", doc.name)
-	enqueue_voucher_repost(
-		frappe._dict(
-			doctype=doc.doctype,
-			name=doc.name,
-			posting_date=posting_date,
-			posting_time=posting_time,
+	if not skip_stock_reduce and (excess_plans or not no_stock_reduce_flag):
+		enqueue_voucher_repost(
+			frappe._dict(
+				doctype=doc.doctype,
+				name=doc.name,
+				posting_date=posting_date,
+				posting_time=posting_time,
+			)
 		)
-	)
 	return {
 		"status": "Close",
 		"deducted_qty": round(sum(flt(plan["stock_quantity"]) for plan in excess_plans), 3),
@@ -172,9 +209,12 @@ def _build_deliverable_write_offs(
 	bucket_state,
 	get_conversion_factor,
 	get_stock_balance,
+	*,
+	keep_map=None,
 ):
 	entries = []
 	plans = []
+	keep_map = keep_map or {}
 	for row in doc.get("deliverables") or []:
 		if get_job_worker_stock_variant(doc, row.item_variant) != row.item_variant:
 			# The unit holds these as another stage (Loose Piece); they stay for later lots.
@@ -208,8 +248,10 @@ def _build_deliverable_write_offs(
 			posting_time,
 			get_stock_balance,
 		)
-		# Write off what the supplier still holds, capped at the balance.
-		reduce_stock_qty = min(reduce_qty * factor, balance["qty"])
+		keep_stock_qty = max(flt(keep_map.get(row.name), precision), 0) * factor
+		available_to_reduce = max(flt(balance["qty"] - keep_stock_qty, precision), 0)
+		# Write off what the supplier consumed, leaving any kept remaining stock in the unit.
+		reduce_stock_qty = min(reduce_qty * factor, available_to_reduce)
 		if reduce_stock_qty <= QTY_TOLERANCE:
 			continue
 		reduce_qty = reduce_stock_qty / factor

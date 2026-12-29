@@ -43,7 +43,7 @@
 				<section class="work-order-editor__section work-order-editor__entry-card">
 					<header><div><span>Route</span><h2>Supplier & delivery</h2></div><small>Choose the job worker and both addresses.</small></header>
 					<div class="work-order-editor__fields">
-						<LinkField :model-value="form.supplier" :label="fieldLabel('supplier', 'Supplier')" doctype="Supplier" :required="isRequired('supplier')" show-clear :disabled="busy || isReadOnly('supplier')" @update:model-value="changeSupplier" />
+						<LinkField :model-value="form.supplier" :label="fieldLabel('supplier', 'Supplier')" doctype="Supplier" apply-supplier-preference :required="isRequired('supplier')" show-clear :disabled="busy || isReadOnly('supplier')" @update:model-value="changeSupplier" />
 						<LinkField v-model="form.supplier_address" :label="fieldLabel('supplier_address', 'Supplier address')" doctype="Address" :required="isRequired('supplier_address')" :search-handler="searchSupplierAddresses" show-clear :disabled="busy || isReadOnly('supplier_address') || !form.supplier" @update:model-value="markDirty" />
 						<LinkField :model-value="form.delivery_location" :value-label="form.delivery_location_name" :label="fieldLabel('delivery_location', 'Delivery location')" doctype="Supplier" :required="isRequired('delivery_location')" show-clear :disabled="busy || isReadOnly('delivery_location')" @update:model-value="changeDeliveryLocation" />
 						<LinkField v-model="form.delivery_address" :label="fieldLabel('delivery_address', 'Delivery address')" doctype="Address" :required="isRequired('delivery_address')" :search-handler="searchDeliveryAddresses" show-clear :disabled="busy || isReadOnly('delivery_address') || !form.delivery_location" @update:model-value="markDirty" />
@@ -121,6 +121,7 @@ import { getWorkOrderEditor, getWorkOrderItemSchema, getWorkOrderSelectionContex
 import { getDoc, searchLinkedDocument } from "../../api/frappe.js"
 import { forgetAutofill } from "../../composables/useSingleOptionAutofill.js"
 import { defaultOption } from "../../utils/supplierDefaults.js"
+import { getDefaultFromSupplier } from "../../utils/supplierPreference.js"
 import DateField from "../../components/common/DateField.vue"
 import LinkField from "../../components/common/LinkField.vue"
 import DocumentConfirmationDialog from "../../components/documents/DocumentConfirmationDialog.vue"
@@ -137,7 +138,7 @@ import { applyPlannedEndDate } from "./workOrderDates.js"
 import { changeWorkOrderParty, prefillProcessDeliveryLocation } from "./workOrderAddresses.js"
 import { withNewDocumentDefaults } from "../../utils/newDocumentDefaults.js"
 
-const props = defineProps({ name: { type: String, default: "" }, source: { type: Object, default: () => ({}) }, newDefaults: { type: Object, default: () => ({}) } })
+const props = defineProps({ name: { type: String, default: "" }, source: { type: Object, default: () => ({}) }, newDefaults: { type: Object, default: () => ({}) }, isSimpleCutting: { type: Boolean, default: false } })
 const emit = defineEmits(["saved", "cancel"])
 const toast = useToast()
 const loading = ref(true)
@@ -277,7 +278,8 @@ async function applyNewDefaults() {
 	Object.assign(form, withNewDocumentDefaults(form, plain))
 	for (const [fieldname, value] of Object.entries({ process_name, lot })) if (isEmpty(fieldname, value)) await applySourceChange(fieldname, value)
 	if (isEmpty("item", item) && (selectionContext.value.options || []).some((row) => row.item === item)) applyItemChange(item)
-	for (const [fieldname, value] of Object.entries({ supplier, delivery_location })) if (isEmpty(fieldname, value)) await changeParty(fieldname, value)
+	const defaultDeliveryLocation = delivery_location || getDefaultFromSupplier()
+	for (const [fieldname, value] of Object.entries({ supplier, delivery_location: defaultDeliveryLocation })) if (isEmpty(fieldname, value)) await changeParty(fieldname, value)
 }
 function markDirty() { if (!loading.value) dirty.value = true }
 function changePlannedEndDate(value) { applyPlannedEndDate(form, value); markDirty() }
@@ -388,7 +390,7 @@ async function calculationChanged() { await load() }
 async function save(submit) {
 	saving.value = submit ? "submit" : "draft"; error.value = ""; saveGeneration += 1
 	try {
-		const payload = await saveWorkOrder({ ...form, deliverable_details: clone(deliverableDetails.value), receivable_details: clone(receivableDetails.value) }, { name: props.name, submit, expectedModified: editor.value.modified })
+		const payload = await saveWorkOrder({ ...form, ...(props.isSimpleCutting && !props.name ? { sd_is_simple_cutting: 1 } : {}), deliverable_details: clone(deliverableDetails.value), receivable_details: clone(receivableDetails.value) }, { name: props.name, submit, expectedModified: editor.value.modified })
 		const record = payload?.record || {}
 		dirty.value = false; allowNavigation = true
 		toast.add({ severity: "success", summary: submit ? "Work Order submitted" : "Work Order saved", detail: record.name || "Your changes are saved.", life: 3500 })

@@ -41,6 +41,15 @@ const CuttingWorkEntryDocPage = () => import("../departments/cutting/work-entry/
 const FabricPurchaseOrder = () => import("../departments/FabricPurchaseOrder.vue")
 const FabricPurchaseOrderEditorPage = () => import("../departments/FabricPurchaseOrderEditorPage.vue")
 const FabricWorkOrder = () => import("../departments/FabricWorkOrder.vue")
+const SimpleLotList = () => import("../departments/cutting/simple/SimpleLotList.vue")
+const SimpleLotPage = () => import("../departments/cutting/simple/SimpleLotPage.vue")
+const SimpleWorkOrderList = () => import("../departments/cutting/simple/SimpleWorkOrderList.vue")
+const SimpleWorkOrder = () => import("../departments/cutting/simple/SimpleWorkOrder.vue")
+const SimpleDeliveryChallan = () => import("../departments/cutting/simple/SimpleDeliveryChallan.vue")
+const SimpleGoodsReceivedNote = () => import("../departments/cutting/simple/SimpleGoodsReceivedNote.vue")
+const SimpleReports = () => import("../departments/cutting/simple/SimpleReports.vue")
+const CompactingDcList = () => import("../departments/cutting/compacting/CompactingDcList.vue")
+const CompactingReports = () => import("../departments/cutting/compacting/CompactingReports.vue")
 const FabricWorkOrderEditorPage = () => import("../departments/FabricWorkOrderEditorPage.vue")
 const FabricDeliveryChallan = () => import("../departments/FabricDeliveryChallan.vue")
 const FabricGoodsReceivedNote = () => import("../departments/FabricGoodsReceivedNote.vue")
@@ -535,6 +544,82 @@ const routes = [
 	{
 		path: "/cutting/stock-transfers", name: "cutting-stock-transfers", component: FabricStoreSection,
 		props: { section: "stock_transfers", storeName: "Cutting", basePath: "/cutting" },
+	},
+	{ path: "/cutting/simple-lots", name: "cutting-simple-lots", component: SimpleLotList },
+	{ path: "/cutting/simple-lots/:lot", name: "cutting-simple-lot", component: SimpleLotPage },
+	{ path: "/cutting/work-orders", name: "cutting-work-orders", component: SimpleWorkOrderList },
+	{ path: "/cutting/compacting-dcs", name: "cutting-compacting-dcs", component: CompactingDcList },
+	{ path: "/cutting/compacting-reports", name: "cutting-compacting-reports", component: CompactingReports },
+	{
+		path: "/cutting/compacting-dcs/delivery-challans/new", name: "cutting-compacting-delivery-challan-new", component: FabricDeliveryChallan,
+		props: { backTo: "/cutting/compacting-dcs", backLabel: "Cutting DC", viewRouteName: "cutting-compacting-delivery-challan", duplicateRouteName: "cutting-compacting-delivery-challan-new" },
+	},
+	{
+		path: "/cutting/compacting-dcs/delivery-challans/:deliveryChallanId/edit", name: "cutting-compacting-delivery-challan-edit", component: FabricDeliveryChallan,
+		props: { backTo: "/cutting/compacting-dcs", backLabel: "Cutting DC", viewRouteName: "cutting-compacting-delivery-challan", duplicateRouteName: "cutting-compacting-delivery-challan-new" },
+	},
+	{
+		path: "/cutting/compacting-dcs/delivery-challans/:deliveryChallanId", name: "cutting-compacting-delivery-challan", component: FabricDeliveryChallan,
+		props: { backTo: "/cutting/compacting-dcs", backLabel: "Cutting DC", viewRouteName: "cutting-compacting-delivery-challan", duplicateRouteName: "cutting-compacting-delivery-challan-new" },
+	},
+	{
+		path: "/cutting/compacting-dcs/:workOrderId", name: "cutting-compacting-work-order", component: FabricWorkOrder,
+		props: { backTo: "/cutting/compacting-dcs", backLabel: "Cutting DC", viewRouteName: "cutting-compacting-work-order", showEditorActions: false },
+	},
+	{
+		path: "/cutting/work-orders/new", name: "cutting-work-order-new", component: FabricWorkOrderEditorPage,
+		props: { backTo: "/cutting/work-orders", backLabel: "Work Orders", listRouteName: "cutting-work-orders", viewRouteName: "cutting-work-order", isSimpleCutting: true },
+	},
+	{
+		path: "/cutting/work-orders/:workOrderId", name: "cutting-work-order", component: SimpleWorkOrder,
+		props: { backTo: "/cutting/work-orders", backLabel: "Work Order", viewRouteName: "cutting-work-order", showEditorActions: false },
+	},
+	{
+		path: "/cutting/delivery-challans", name: "cutting-delivery-challans", component: FabricStoreSection,
+		props: {
+			section: "delivery_challans",
+			storeName: "Cutting",
+			basePath: "/cutting",
+			deliveryChallanViewRouteName: "cutting-delivery-challan",
+			deliveryChallanNewRouteName: "cutting-delivery-challan-new",
+		},
+	},
+	{
+		path: "/cutting/delivery-challans/new", name: "cutting-delivery-challan-new", component: SimpleDeliveryChallan,
+		props: { backTo: "/cutting/delivery-challans", backLabel: "Delivery Challan", viewRouteName: "cutting-delivery-challan", duplicateRouteName: "cutting-delivery-challan-new" },
+	},
+	{
+		path: "/cutting/delivery-challans/:deliveryChallanId/edit", name: "cutting-delivery-challan-edit", component: SimpleDeliveryChallan,
+		props: { backTo: "/cutting/delivery-challans", backLabel: "Delivery Challan", viewRouteName: "cutting-delivery-challan", duplicateRouteName: "cutting-delivery-challan-new" },
+	},
+	{
+		path: "/cutting/delivery-challans/:deliveryChallanId", name: "cutting-delivery-challan", component: SimpleDeliveryChallan,
+		props: { backTo: "/cutting/delivery-challans", backLabel: "Delivery Challan", viewRouteName: "cutting-delivery-challan", duplicateRouteName: "cutting-delivery-challan-new" },
+	},
+	{
+		path: "/cutting/goods-received-notes", name: "cutting-goods-received-notes", component: FabricStoreSection,
+		props: {
+			section: "goods_received_notes",
+			storeName: "Cutting",
+			basePath: "/cutting",
+			goodsReceivedNoteViewRouteName: "cutting-goods-received-note",
+			goodsReceivedNoteNewRouteName: "cutting-goods-received-note-new",
+		},
+	},
+	{
+		path: "/cutting/goods-received-notes/new", name: "cutting-goods-received-note-new", component: SimpleGoodsReceivedNote,
+		props: { backTo: "/cutting/goods-received-notes", backLabel: "Goods Received Note", viewRouteName: "cutting-goods-received-note", duplicateRouteName: "cutting-goods-received-note-new" },
+	},
+	{
+		path: "/cutting/goods-received-notes/:goodsReceivedNoteId/edit", name: "cutting-goods-received-note-edit", component: SimpleGoodsReceivedNote,
+		props: { backTo: "/cutting/goods-received-notes", backLabel: "Goods Received Note", viewRouteName: "cutting-goods-received-note", duplicateRouteName: "cutting-goods-received-note-new" },
+	},
+	{
+		path: "/cutting/goods-received-notes/:goodsReceivedNoteId", name: "cutting-goods-received-note", component: SimpleGoodsReceivedNote,
+		props: { backTo: "/cutting/goods-received-notes", backLabel: "Goods Received Note", viewRouteName: "cutting-goods-received-note", duplicateRouteName: "cutting-goods-received-note-new" },
+	},
+	{
+		path: "/cutting/simple-reports", name: "cutting-simple-reports", component: SimpleReports,
 	},
 	{
 		path: "/cutting/rate-list",

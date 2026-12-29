@@ -2753,3 +2753,293 @@ class TestWorkEntryAPI(WorkEntryRoleMixin, FrappeTestCase):
 				frappe.set_user("Administrator")
 				mgr_user_doc.reload()
 				mgr_user_doc.remove_roles(role_name)
+
+	def test_folding_lot_fetches_sample_item_in_grn_options_and_work_entry(self):
+		"""Open Folding Lots (is_folding_lot=1) appear in Finishing Add Row options with item='Sample Item'."""
+		frappe.set_user("Administrator")
+		open_folding_lot = "_TEST-WE-FOLDING-OPEN"
+		wo_folding_lot = "_TEST-WE-FOLDING-WITH-WO"
+		closed_folding_lot = "_TEST-WE-FOLDING-CLOSED"
+		folding_wo_name = "_TEST-WE-WO-FOLDING-01"
+
+		for lot_name, status in (
+			(open_folding_lot, "Open"),
+			(wo_folding_lot, "Open"),
+			(closed_folding_lot, "Closed"),
+		):
+			if frappe.db.exists("SD YRP Lot", lot_name):
+				frappe.db.set_value(
+					"SD YRP Lot",
+					lot_name,
+					{
+						"is_folding_lot": 1,
+						"item": None,
+						"production_detail": None,
+						"status": status,
+					},
+				)
+			else:
+				doc = frappe.get_doc(
+					{
+						"doctype": "SD YRP Lot",
+						"lot_name": lot_name,
+						"is_folding_lot": 1,
+						"item": None,
+						"production_detail": None,
+						"status": status,
+					}
+				)
+				doc.name = lot_name
+				doc.flags.ignore_validate = True
+				doc.db_insert()
+
+		if not frappe.db.exists("YRP Work Order", folding_wo_name):
+			wo_doc = frappe.get_doc(
+				{
+					"doctype": "YRP Work Order",
+					"lot": wo_folding_lot,
+					"item": self.item,
+					"process_name": "Ironing and Packing",
+					"open_status": "Open",
+					"includes_packing": 1,
+					"docstatus": 1,
+				}
+			)
+			wo_doc.name = folding_wo_name
+			wo_doc.flags.ignore_validate = True
+			wo_doc.db_insert()
+		else:
+			frappe.db.set_value(
+				"YRP Work Order",
+				folding_wo_name,
+				{
+					"lot": wo_folding_lot,
+					"item": self.item,
+					"open_status": "Open",
+					"includes_packing": 1,
+					"docstatus": 1,
+				},
+			)
+
+		opts = work_entry.get_grn_options(entry_type="Manual", department_scope="finishing")
+		lots_by_name = {row["name"]: row for row in opts["lots"]}
+		self.assertIn(open_folding_lot, lots_by_name)
+		self.assertIn(wo_folding_lot, lots_by_name)
+		self.assertNotIn(closed_folding_lot, lots_by_name)
+
+		self.assertEqual(lots_by_name[open_folding_lot]["item"], "Sample Item")
+		self.assertEqual(lots_by_name[open_folding_lot]["item_name"], "Sample Item")
+		self.assertTrue(lots_by_name[open_folding_lot]["is_folding_lot"])
+
+		# Even if a Folding Lot has an open Work Order with another item, Folding Lot always resolves to Sample Item
+		self.assertEqual(lots_by_name[wo_folding_lot]["item"], "Sample Item")
+		self.assertTrue(lots_by_name[wo_folding_lot]["is_folding_lot"])
+		self.assertIn(folding_wo_name, lots_by_name[wo_folding_lot]["work_orders"])
+
+		items_by_name = {row["name"]: row for row in opts["items"]}
+		self.assertIn("Sample Item", items_by_name)
+		self.assertIn(open_folding_lot, items_by_name["Sample Item"]["lots"])
+		self.assertIn(wo_folding_lot, items_by_name["Sample Item"]["lots"])
+
+		folding_combos = [c for c in opts["combinations"] if c["lot"] == open_folding_lot]
+		self.assertEqual(
+			{c["operation"] for c in folding_combos},
+			{"Ironing", "Packing", "Box Folding"},
+		)
+		self.assertTrue(all(c["item"] == "Sample Item" and c["is_folding_lot"] for c in folding_combos))
+
+		# Explicit lot filter still resolves a closed Folding Lot when inspecting an older entry
+		closed_opts = work_entry.get_grn_options(
+			lot=closed_folding_lot,
+			entry_type="Manual",
+			department_scope="finishing",
+		)
+		self.assertEqual([r["name"] for r in closed_opts["lots"]], [closed_folding_lot])
+		self.assertEqual(closed_opts["lots"][0]["item"], "Sample Item")
+
+		# search_local_link exposes Sample Item for Rate List & maps Folding Lot item to Sample Item
+		item_hits = work_entry.search_local_link("Item", txt="Sample Item")
+		self.assertTrue(any(hit["name"] == "Sample Item" for hit in item_hits))
+		lot_hits = work_entry.search_local_link("SD YRP Lot", txt=open_folding_lot)
+		matching_lot = next((hit for hit in lot_hits if hit["name"] == open_folding_lot), None)
+		self.assertIsNotNone(matching_lot)
+		self.assertEqual(matching_lot["item"], "Sample Item")
+		self.assertTrue(matching_lot["is_folding_lot"])
+
+		# End-to-end: save an Approved rate for Sample Item and submit a Finishing Work Entry on the Folding Lot
+		frappe.db.delete(
+			"SD YRP Work Entry Item Rate",
+			{"item": "Sample Item", "operation": "Box Folding", "uom": "Pcs"},
+		)
+		saved_rate = work_entry.save_rate(
+			{
+				"item": "Sample Item",
+				"operation": "Box Folding",
+				"uom": "Pcs",
+				"rate": 6.5,
+				"status": "Approved",
+			},
+			department_scope="finishing",
+		)
+		self.assertEqual(saved_rate["item"], "Sample Item")
+		self.assertEqual(saved_rate["status"], "Approved")
+		self.assertTrue(frappe.db.exists("Item", "Sample Item"))
+
+		entry_date = "2026-12-27"
+		for old_we in frappe.get_all(
+			"SD YRP Work Entry",
+			filters={"employee": TEST_EMP_1, "date": entry_date},
+			pluck="name",
+		):
+			docstatus = cint(frappe.db.get_value("SD YRP Work Entry", old_we, "docstatus"))
+			if docstatus == 1:
+				old_doc = frappe.get_doc("SD YRP Work Entry", old_we)
+				old_doc.flags.ignore_permissions = True
+				old_doc.cancel()
+			frappe.delete_doc("SD YRP Work Entry", old_we, ignore_permissions=True, force=True)
+
+		submitted = work_entry.save_work_entry(
+			{
+				"entry_type": "Manual",
+				"date": entry_date,
+				"unit": "Unit - 2",
+				"employee": TEST_EMP_1,
+				"employee_name": "Test Ironer One",
+				"details": [
+					{
+						"lot": open_folding_lot,
+						"item": "Sample Item",
+						"operation": "Box Folding",
+						"uom": "Pcs",
+						"qty": 20,
+					}
+				],
+			},
+			submit=1,
+			department_scope="finishing",
+		)
+		self.assertEqual(submitted["status"], "Submitted")
+		self.assertEqual(submitted["total_qty"], 20.0)
+		self.assertEqual(submitted["total_amount"], 130.0)
+		self.assertEqual(submitted["details"][0]["lot"], open_folding_lot)
+		self.assertEqual(submitted["details"][0]["item"], "Sample Item")
+		self.assertEqual(submitted["details"][0]["rate"], 6.5)
+
+	def test_cutting_dual_pcs_and_dozen_rates_default_to_pcs_and_switch_by_uom(self):
+		"""When an item has both Pcs and Dozen Cutting rates, fetch defaults to Pcs and submit respects chosen UOM."""
+		frappe.set_user("Administrator")
+		dual_item = _ensure_test_item("_TEST-WE-DUAL-CUT-ITEM")
+		pcs_only_item = _ensure_test_item("_TEST-WE-PCS-ONLY-CUT-ITEM")
+		dual_lot = _ensure_test_lot("_TEST-WE-DUAL-CUT-LOT", dual_item)
+		pcs_only_lot = _ensure_test_lot("_TEST-WE-PCS-ONLY-CUT-LOT", pcs_only_item)
+
+		# Approve Pcs rate FIRST, then Dozen rate LATER (newer decided_on timestamp)
+		r_pcs = frappe.get_doc(
+			{
+				"doctype": "SD YRP Work Entry Item Rate",
+				"item": dual_item,
+				"operation": "Cutting",
+				"uom": "Pcs",
+				"rate": 3.0,
+				"status": "Approved",
+				"decided_on": "2026-12-01 10:00:00",
+			}
+		).insert(ignore_permissions=True)
+		r_doz = frappe.get_doc(
+			{
+				"doctype": "SD YRP Work Entry Item Rate",
+				"item": dual_item,
+				"operation": "Cutting",
+				"uom": "Dozen",
+				"rate": 24.0,
+				"status": "Approved",
+				"decided_on": "2026-12-10 15:00:00",
+			}
+		).insert(ignore_permissions=True)
+		_create_rate(pcs_only_item, "Cutting", 4.0, status="Approved", uom="Pcs")
+
+		cut_date_pcs = "2031-10-01"
+		cut_date_doz = "2031-10-02"
+		_create_test_laysheet(cut_date_pcs, "_TEST-CUTTER-DUAL-UOM", dual_lot, dual_item, 120, piece_rate=1)
+		_create_test_laysheet(cut_date_doz, "_TEST-CUTTER-DUAL-UOM", dual_lot, dual_item, 120, piece_rate=1)
+
+		# 1. Fetch defaults to Pcs (rate 3.0) even though Dozen was approved more recently
+		fetched = work_entry.fetch_cutting_production(date=cut_date_pcs)
+		row = next(r for r in fetched["rows"] if r["cutter"] == "_TEST-CUTTER-DUAL-UOM")
+		self.assertEqual(row["uom"], "Pcs")
+		self.assertEqual(row["rate_info"]["name"], r_pcs.name)
+		self.assertEqual(row["rate_info"]["rate"], 3.0)
+
+		# 2. Submitting with UOM='Pcs' picks the Pcs rate (120 * 3.0 = 360.0)
+		sub_pcs = work_entry.submit_cutting_batch(
+			{
+				"date": cut_date_pcs,
+				"unit": "Unit - 2",
+				"rows": [
+					{
+						"cutter": "_TEST-CUTTER-DUAL-UOM",
+						"employee": TEST_EMP_1,
+						"employee_name": "Dual Cutter",
+						"lot": dual_lot,
+						"item": dual_item,
+						"uom": "Pcs",
+						"qty": 120,
+					}
+				],
+			}
+		)
+		self.assertEqual(sub_pcs["created"][0]["details"][0]["uom"], "Pcs")
+		self.assertEqual(sub_pcs["created"][0]["details"][0]["rate"], 3.0)
+		self.assertEqual(sub_pcs["created"][0]["details"][0]["rate_source"], r_pcs.name)
+		self.assertEqual(sub_pcs["created"][0]["qty_by_uom"], "120 Pcs")
+		self.assertEqual(sub_pcs["created"][0]["total_amount"], 360.0)
+
+		# 3. Switching UOM to 'Dozen' converts display qty to Dozen (120 / 12 = 10 Dozen) & picks Dozen rate (10 * 24 = 240.0)
+		sub_doz = work_entry.submit_cutting_batch(
+			{
+				"date": cut_date_doz,
+				"unit": "Unit - 2",
+				"rows": [
+					{
+						"cutter": "_TEST-CUTTER-DUAL-UOM",
+						"employee": TEST_EMP_1,
+						"employee_name": "Dual Cutter",
+						"lot": dual_lot,
+						"item": dual_item,
+						"uom": "Dozen",
+						"qty": 120,
+					}
+				],
+			}
+		)
+		self.assertEqual(sub_doz["created"][0]["details"][0]["uom"], "Dozen")
+		self.assertEqual(sub_doz["created"][0]["details"][0]["rate"], 24.0)
+		self.assertEqual(sub_doz["created"][0]["details"][0]["rate_source"], r_doz.name)
+		self.assertEqual(sub_doz["created"][0]["qty_by_uom"], "10 Dozen")
+		self.assertEqual(sub_doz["created"][0]["total_amount"], 240.0)
+		listed_doz = work_entry.list_work_entries(
+			from_date=cut_date_doz,
+			to_date=cut_date_doz,
+			department_scope="cutting",
+		)
+		self.assertEqual(listed_doz["rows"][0]["qty_by_uom"], "10 Dozen")
+
+		# 4. Explicitly selecting UOM='Dozen' when no Dozen rate exists raises ValidationError instead of falling back to Pcs
+		with self.assertRaisesRegex(frappe.ValidationError, r"Cutting \(Dozen\)"):
+			work_entry.submit_cutting_batch(
+				{
+					"date": "2031-10-03",
+					"unit": "Unit - 2",
+					"rows": [
+						{
+							"cutter": "_TEST-CUTTER-DUAL-UOM",
+							"employee": TEST_EMP_1,
+							"employee_name": "Dual Cutter",
+							"lot": pcs_only_lot,
+							"item": pcs_only_item,
+							"uom": "Dozen",
+							"qty": 120,
+						}
+					],
+				}
+			)
