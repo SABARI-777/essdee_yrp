@@ -14,7 +14,7 @@ DOCTYPE_RENAMES = {
 	"Essdee Raw Print Format": "YRP ZPL Raw Print Format",
 	"Essdee Raw Print Format Detail": "YRP ZPL Raw Print Format Detail",
 	"GRN Item Type": "YRP Received Type",
-	"GRN Deliverable": "SD YRP GRN Deliverable",
+	"GRN Deliverable": "YRP GRN Deliverable",
 	"Purchase Order Lot": "SD YRP Lot MultiSelect",
 	"Stock Settings": "YRP Stock Settings",
 	"Vendor Bill Tracking": "YRP Bill Tracking",
@@ -103,7 +103,7 @@ RULES = {
 		post_transformer="derive_goods_received_note_fields",
 	),
 	"GRN Deliverable": DocTypeRule(
-		target="SD YRP GRN Deliverable",
+		target="YRP GRN Deliverable",
 		post_transformer="derive_grn_deliverable_dimensions",
 	),
 	"GRN Item Type": DocTypeRule(

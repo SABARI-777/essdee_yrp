@@ -78,7 +78,7 @@ class MigrationPlannerTest(unittest.TestCase):
 		self.assertEqual(details["SMS Settings"]["target_doctype"], "SMS Settings")
 		self.assertEqual(details["Department User"]["target_doctype"], "YRP Department User")
 		self.assertEqual(details["GRN Item Type"]["target_doctype"], "YRP Received Type")
-		self.assertEqual(details["GRN Deliverable"]["target_doctype"], "SD YRP GRN Deliverable")
+		self.assertEqual(details["GRN Deliverable"]["target_doctype"], "YRP GRN Deliverable")
 		self.assertEqual(details["Lot Transfer Item"]["target_doctype"], "SD YRP Lot Transfer Item")
 		self.assertEqual(details["Stock Settings"]["target_doctype"], "YRP Stock Settings")
 		self.assertEqual(details["Purchase Order Lot"]["target_doctype"], "SD YRP Lot MultiSelect")
