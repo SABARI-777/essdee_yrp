@@ -27,7 +27,7 @@ def get_manual_entries(grn, work_order):
 	"""Return ``(row, source)`` for every positive entered row."""
 	from essdee_yrp.fabric_grn import _work_order_input_sources
 
-	sources = _work_order_input_sources(work_order)
+	sources = _work_order_input_sources(work_order, include_manual=True)
 	entries = []
 	for row in grn.get("grn_deliverables") or []:
 		if is_auto_calculated_row(row) or not row.get("item_variant") or flt(row.get("quantity")) <= 0:
@@ -108,7 +108,7 @@ def calculate_manual_consumption_plan(grn, work_order_doc=None):
 	demands = []
 	for row, source in entries:
 		demands.extend(split_entry_over_outputs(row, source["row"], outputs))
-	return _allocate_to_work_order_deliverables(demands, work_order, grn)
+	return _allocate_to_work_order_deliverables(demands, work_order, grn, include_manual=True)
 
 
 def split_entry_over_outputs(row, deliverable, outputs):
@@ -144,7 +144,7 @@ def get_manual_consumption_options(work_order: str) -> dict:
 		return {"is_manual_entry": False, "options": []}
 	return {
 		"is_manual_entry": True,
-		"options": [source_option(source) for source in _work_order_input_sources(doc)],
+		"options": [source_option(source) for source in _work_order_input_sources(doc, include_manual=True)],
 	}
 
 
@@ -181,7 +181,9 @@ def get_manual_consumption_context(grn) -> dict:
 		entered[key] = flt(entered.get(key, 0) + flt(row.quantity), 6)
 	stock_cache = {}
 	options = []
-	for source in _work_order_input_sources(frappe.get_doc("YRP Work Order", grn.against_id)):
+	for source in _work_order_input_sources(
+		frappe.get_doc("YRP Work Order", grn.against_id), include_manual=True
+	):
 		option = source_option(source)
 		option["quantity"] = entered.get(option["work_order_deliverable"], 0)
 		if grn.get("from_warehouse"):
@@ -200,7 +202,9 @@ def set_entered_quantities(grn, quantities):
 
 	sources = {
 		source["row"].name: source
-		for source in _work_order_input_sources(frappe.get_doc("YRP Work Order", grn.against_id))
+		for source in _work_order_input_sources(
+			frappe.get_doc("YRP Work Order", grn.against_id), include_manual=True
+		)
 	}
 	grn.set("grn_deliverables", [])
 	for entry in quantities or []:

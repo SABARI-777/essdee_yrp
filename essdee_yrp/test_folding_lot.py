@@ -341,6 +341,17 @@ class TestFoldingWorkOrderWebEditor(FoldingLotTestCase):
 
 
 class TestFoldingGoodsReceivedNoteConsumption(TestFoldingWorkOrder):
+	def set_process_flags(self, process_name, *, manual=None, excess=None):
+		values = {}
+		if manual is not None:
+			values["is_manual_entry_in_grn"] = manual
+		if excess is not None:
+			values["wo_excess_allowed_percentage"] = excess
+		if values:
+			frappe.db.set_value("YRP Process", process_name, values, update_modified=False)
+			frappe.clear_document_cache("YRP Process", process_name)
+			self.addCleanup(frappe.clear_document_cache, "YRP Process", process_name)
+
 	def received_grn(self, work_order, quantity):
 		receivable = work_order.receivables[0]
 		grn = frappe.new_doc("YRP Goods Received Note")
@@ -364,11 +375,266 @@ class TestFoldingGoodsReceivedNoteConsumption(TestFoldingWorkOrder):
 		row = work_order.deliverables[0]
 		frappe.db.set_value(row.doctype, row.name, "pending_quantity", row.qty - quantity)
 
+	def two_colour_variants(self):
+		base_variant = self.sample.deliverables[0].item_variant
+		uom = self.sample.deliverables[0].uom
+		parent = frappe.db.get_value("Item", base_variant, "variant_of")
+		black = frappe.db.get_value(
+			"Item",
+			[["variant_of", "=", parent], ["disabled", "=", 0], ["name", "like", "%Black%"]],
+			"name",
+		)
+		navy = frappe.db.get_value(
+			"Item",
+			[
+				["variant_of", "=", parent],
+				["disabled", "=", 0],
+				["name", "like", "%Navy%"],
+				["name", "!=", black or ""],
+			],
+			"name",
+		)
+		if not black or not navy or black == navy:
+			variants = frappe.get_all(
+				"Item", filters={"variant_of": parent, "disabled": 0}, pluck="name", limit=2
+			)
+			self.assertEqual(len(variants), 2)
+			black, navy = variants
+		return black, navy, uom
+
 	def test_grn_uses_the_folding_plan(self):
 		from essdee_yrp.overrides.goods_received_note import _new_consumption_plan_kind
 
+		self.set_process_flags(self.sample.process_name, manual=0)
 		work_order = self.make_work_order(submit=True)
 		self.assertEqual(_new_consumption_plan_kind(self.received_grn(work_order, 4)), "folding")
+
+	def test_grn_uses_manual_plan_for_folding_lot_with_manual_process(self):
+		from essdee_yrp.overrides.goods_received_note import _new_consumption_plan_kind
+
+		self.set_process_flags(self.sample.process_name, manual=1)
+		work_order = self.make_work_order(submit=True)
+		self.assertEqual(_new_consumption_plan_kind(self.received_grn(work_order, 4)), "manual")
+
+	def test_non_folding_cutting_laysheet_uses_cutting_plan_before_manual(self):
+		from essdee_yrp.overrides.goods_received_note import _new_consumption_plan_kind
+
+		non_folding = frappe.db.sql(
+			"""
+			SELECT wo.name, wo.lot, wo.process_name
+			FROM `tabYRP Work Order` wo
+			JOIN `tabSD YRP Lot` l ON l.name = wo.lot
+			WHERE wo.docstatus = 1 AND IFNULL(l.is_folding_lot, 0) = 0
+			ORDER BY wo.creation DESC
+			LIMIT 1
+			""",
+			as_dict=True,
+		)[0]
+		self.assertFalse(folding_lot.is_folding_lot(non_folding.lot))
+		self.set_process_flags(non_folding.process_name, manual=1)
+		grn = frappe.new_doc("YRP Goods Received Note")
+		grn.update(
+			{
+				"against": "YRP Work Order",
+				"against_id": non_folding.name,
+				"lot": non_folding.lot,
+				"process_name": non_folding.process_name,
+				"cutting_laysheet": "CLS-TEST",
+			}
+		)
+		grn.append("items", {"item_variant": self.sample.receivables[0].item_variant, "quantity": 4})
+		self.assertEqual(_new_consumption_plan_kind(grn), "cutting")
+
+	def test_folding_lot_manual_process_two_colour_grns_submit_and_cancel(self):
+		from frappe.utils import flt
+		from yrp.stock.stock_ledger import make_sl_entries
+		from yrp.stock.utils import get_stock_balance
+		from yrp.yrp.doctype.yrp_delivery_challan.yrp_delivery_challan import _get_warehouse_for_supplier
+
+		from essdee_yrp.manual_entry_grn import (
+			get_manual_consumption_context,
+			get_manual_consumption_options,
+			set_entered_quantities,
+		)
+
+		black, navy, uom = self.two_colour_variants()
+		self.set_process_flags(self.sample.process_name, manual=1, excess=5)
+		sample = self.sample
+		posting_date = frappe.utils.nowdate()
+		default_rt = frappe.db.get_single_value("YRP Stock Settings", "default_received_type") or "Accepted"
+
+		frappe.set_user(FOLDING_USER)
+		try:
+			work_order = frappe.get_doc(
+				{
+					"doctype": "YRP Work Order",
+					"lot": self.lot,
+					"process_name": sample.process_name,
+					"supplier": sample.supplier,
+					"supplier_address": sample.supplier_address,
+					"delivery_location": sample.delivery_location,
+					"delivery_address": sample.delivery_address,
+					"planned_start_date": posting_date,
+					"planned_end_date": posting_date,
+					"expected_delivery_date": posting_date,
+					"deliverables": [
+						{"item_variant": black, "qty": 65.5, "uom": uom},
+						{"item_variant": navy, "qty": 89.9, "uom": uom},
+					],
+					"receivables": [
+						{"item_variant": black, "qty": 65.5, "uom": uom},
+						{"item_variant": navy, "qty": 89.9, "uom": uom},
+					],
+				}
+			).insert()
+			work_order.submit()
+		finally:
+			frappe.set_user("Administrator")
+
+		deliv_black, deliv_navy = work_order.deliverables
+		recv_black, recv_navy = work_order.receivables
+		self.assertFalse(deliv_black.is_calculated)
+		self.assertFalse(deliv_navy.is_calculated)
+
+		supplier_wh = _get_warehouse_for_supplier(work_order.supplier)
+		delivery_wh = _get_warehouse_for_supplier(work_order.delivery_location)
+		make_sl_entries(
+			[
+				{
+					"item": black,
+					"warehouse": supplier_wh,
+					"uom": uom,
+					"voucher_type": "YRP Work Order",
+					"voucher_no": work_order.name,
+					"voucher_detail_no": deliv_black.name,
+					"posting_date": posting_date,
+					"posting_time": "09:00:00",
+					"qty": 65.5,
+					"rate": 100,
+					"lot": self.lot,
+					"received_type": default_rt,
+				},
+				{
+					"item": navy,
+					"warehouse": supplier_wh,
+					"uom": uom,
+					"voucher_type": "YRP Work Order",
+					"voucher_no": work_order.name,
+					"voucher_detail_no": deliv_navy.name,
+					"posting_date": posting_date,
+					"posting_time": "09:00:00",
+					"qty": 89.9,
+					"rate": 120,
+					"lot": self.lot,
+					"received_type": default_rt,
+				},
+			],
+			force_inline=True,
+		)
+		frappe.db.set_value(deliv_black.doctype, deliv_black.name, "pending_quantity", 0)
+		frappe.db.set_value(deliv_navy.doctype, deliv_navy.name, "pending_quantity", 0)
+
+		options = get_manual_consumption_options(work_order.name)
+		self.assertTrue(options["is_manual_entry"])
+		self.assertEqual(
+			{row["work_order_deliverable"] for row in options["options"]},
+			{deliv_black.name, deliv_navy.name},
+		)
+
+		if not frappe.db.has_column("YRP Work Order", "sd_process_cost_pending"):
+			pending_patch = patch("essdee_yrp.cutting.compacting.process_cost.validate_grn_process_cost")
+			pending_patch.start()
+			self.addCleanup(pending_patch.stop)
+
+		def make_grn(receivable, recv_qty, doc_no, posting_time):
+			grn = frappe.get_doc(
+				{
+					"doctype": "YRP Goods Received Note",
+					"against": "YRP Work Order",
+					"against_id": work_order.name,
+					"lot": self.lot,
+					"supplier": work_order.supplier,
+					"supplier_address": work_order.supplier_address,
+					"delivery_location": work_order.delivery_location,
+					"delivery_address": work_order.delivery_address,
+					"from_warehouse": supplier_wh,
+					"to_warehouse": delivery_wh,
+					"supplier_document_no": doc_no,
+					"posting_date": posting_date,
+					"posting_time": posting_time,
+					"edit_posting_date_and_time": 1,
+					"items": [
+						{
+							"item_variant": receivable.item_variant,
+							"quantity": recv_qty,
+							"uom": uom,
+							"ref_doctype": "YRP Work Order Receivables",
+							"ref_docname": receivable.name,
+							"received_type": default_rt,
+						}
+					],
+				}
+			)
+			return grn
+
+		# GRN 1 (Desk-style row entry): receive Black 68, consume Black 65.5
+		grn_black = make_grn(recv_black, 68, "SDN-BLK-1", "10:00:00")
+		context = get_manual_consumption_context(grn_black)
+		self.assertTrue(context["enabled"])
+		self.assertTrue(context["editable"])
+		self.assertEqual(
+			{row["work_order_deliverable"] for row in context["options"]},
+			{deliv_black.name, deliv_navy.name},
+		)
+		grn_black.append("grn_deliverables", {"item_variant": black, "quantity": 65.5})
+		grn_black.insert()
+		grn_black.submit()
+
+		# GRN 2 (/web-style set_entered_quantities): receive Navy 93, consume Navy 89.9
+		grn_navy = make_grn(recv_navy, 93, "SDN-NVY-1", "11:00:00")
+		set_entered_quantities(grn_navy, [{"work_order_deliverable": deliv_navy.name, "quantity": 89.9}])
+		grn_navy.insert()
+		grn_navy.submit()
+
+		self.assertEqual(grn_black.docstatus, 1)
+		self.assertEqual(grn_navy.docstatus, 1)
+		self.assertEqual(
+			[(row.item_variant, flt(row.quantity), row.work_order_deliverable) for row in grn_black.grn_deliverables],
+			[(black, 65.5, deliv_black.name)],
+		)
+		self.assertEqual(
+			[(row.item_variant, flt(row.quantity), row.work_order_deliverable) for row in grn_navy.grn_deliverables],
+			[(navy, 89.9, deliv_navy.name)],
+		)
+
+		work_order.reload()
+		self.assertAlmostEqual(flt(work_order.deliverables[0].stock_update), 65.5, places=6)
+		self.assertAlmostEqual(flt(work_order.deliverables[1].stock_update), 89.9, places=6)
+		self.assertAlmostEqual(flt(work_order.receivables[0].pending_quantity), -2.5, places=6)
+		self.assertAlmostEqual(flt(work_order.receivables[1].pending_quantity), -3.1, places=6)
+		self.assertAlmostEqual(
+			flt(get_stock_balance(black, supplier_wh, lot=self.lot, received_type=default_rt)), 0, places=6
+		)
+		self.assertAlmostEqual(
+			flt(get_stock_balance(navy, supplier_wh, lot=self.lot, received_type=default_rt)), 0, places=6
+		)
+
+		grn_navy.cancel()
+		grn_black.cancel()
+
+		self.assertEqual(grn_navy.docstatus, 2)
+		self.assertEqual(grn_black.docstatus, 2)
+		work_order.reload()
+		self.assertAlmostEqual(flt(work_order.deliverables[0].stock_update), 0, places=6)
+		self.assertAlmostEqual(flt(work_order.deliverables[1].stock_update), 0, places=6)
+		self.assertAlmostEqual(flt(work_order.receivables[0].pending_quantity), 65.5, places=6)
+		self.assertAlmostEqual(flt(work_order.receivables[1].pending_quantity), 89.9, places=6)
+		self.assertAlmostEqual(
+			flt(get_stock_balance(black, supplier_wh, lot=self.lot, received_type=default_rt)), 65.5, places=6
+		)
+		self.assertAlmostEqual(
+			flt(get_stock_balance(navy, supplier_wh, lot=self.lot, received_type=default_rt)), 89.9, places=6
+		)
 
 	def test_receipt_consumes_deliverables_in_proportion(self):
 		work_order = self.make_work_order(submit=True)
