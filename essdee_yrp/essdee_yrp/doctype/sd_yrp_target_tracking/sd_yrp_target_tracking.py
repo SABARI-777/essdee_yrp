@@ -58,7 +58,7 @@ class SDYRPTargetTracking(Document):
 		if existing:
 			frappe.throw(
 				_("Target Tracking entry already exists for {0} · {1}.").format(
-					self.target_date,
+					frappe.utils.formatdate(self.target_date, "dd-MM-yyyy"),
 					self.department,
 				)
 			)

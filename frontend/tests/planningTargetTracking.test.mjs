@@ -69,22 +69,22 @@ test("formatReportSubtitle reflects all stored records span without 90-day assum
 	assert.equal(formatReportSubtitle({ mode: "default" }, []), "All Stored Records")
 	assert.equal(
 		formatReportSubtitle({ mode: "default" }, [{ date: "2026-12-29" }]),
-		"29-Dec-26",
+		"29-12-2026",
 	)
 	assert.equal(
 		formatReportSubtitle({ mode: "default" }, [
 			{ date: "2026-12-29" },
 			{ date: "2024-05-01" },
 		]),
-		"29-Dec-26 – 01-May-24",
+		"29-12-2026 – 01-05-2024",
 	)
 	assert.equal(
 		formatReportSubtitle({ mode: "date", date: "2026-02-14" }, []),
-		"14-Feb-26",
+		"14-02-2026",
 	)
 	assert.equal(
 		formatReportSubtitle({ mode: "range", from_date: "2026-02-01", to_date: "2026-02-14" }, []),
-		"14-Feb-26 – 01-Feb-26",
+		"14-02-2026 – 01-02-2026",
 	)
 })
 
@@ -218,7 +218,9 @@ test("Achieved % color tone matches reference sheet (>= 90% pass, < 90% fail, nu
 	assert.equal(achievedPctTone(null), "")
 	assert.equal(formatAchievedPct(93.1), "93.1%")
 	assert.equal(formatAchievedPct(null), "")
-	assert.equal(formatTargetDate("2026-01-22"), "22-Jan-26")
+	assert.equal(formatTargetDate("2026-01-22"), "22-01-2026")
+	assert.equal(formatTargetDate("2026-12-08"), "08-12-2026")
+	assert.equal(formatTargetDate(""), "")
 })
 
 test("row helpers resolve consolidated single-row key, style list, and breakdown availability", () => {

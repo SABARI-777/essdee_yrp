@@ -1,5 +1,7 @@
 /** Pure helpers for Planning -> Reports -> Target Tracking and Planned Target entry. */
 
+import { formatDisplayDate } from "../../../utils/dateFormat.js"
+
 export const MAX_RANGE_DAYS = 30
 
 export const TARGET_TRACKING_DEPARTMENTS = [
@@ -14,8 +16,6 @@ export const TARGET_TRACKING_DEPARTMENTS = [
 	"Sewing Line 4",
 	"Sewing Line 5",
 ]
-
-const MONTH_SHORT = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
 
 function parseIsoDateUtc(iso) {
 	const text = String(iso || "").trim()
@@ -96,12 +96,7 @@ export function validateTargetTrackingFilters(filters = {}, { allowDefault = fal
 }
 
 export function formatTargetDate(iso) {
-	const parsed = parseIsoDateUtc(iso)
-	if (!parsed) return String(iso || "")
-	const day = String(parsed.getUTCDate()).padStart(2, "0")
-	const month = MONTH_SHORT[parsed.getUTCMonth()]
-	const year = String(parsed.getUTCFullYear()).slice(-2)
-	return `${day}-${month}-${year}`
+	return formatDisplayDate(iso, "")
 }
 
 export function formatTargetNumber(value, { blankWhenNull = false } = {}) {

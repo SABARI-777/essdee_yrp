@@ -1421,7 +1421,7 @@ def _row_has_production_data(row: dict) -> bool:
 
 
 def _format_short_date(date_str: str) -> str:
-	return getdate(date_str).strftime("%d-%b-%y")
+	return frappe.utils.formatdate(date_str, "dd-MM-yyyy")
 
 
 def _format_generate_summary(
@@ -1772,7 +1772,7 @@ def save_planned_targets(entries) -> dict:
 			continue
 		key = (str(getdate(target_date)), department)
 		if key in seen_keys:
-			frappe.throw(_("Duplicate target entry for {0} · {1}.").format(key[0], department))
+			frappe.throw(_("Duplicate target entry for {0} · {1}.").format(_format_short_date(key[0]), department))
 		seen_keys.add(key)
 		result = _upsert_record(
 			target_date,

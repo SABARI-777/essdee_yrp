@@ -29,7 +29,7 @@
 		<section v-show="activeTab === 'report'" role="tabpanel" aria-label="Target Tracking Report">
 			<ReportShell
 				:actions="shellActions"
-				:export-source="{ reportKey: activeReportKey, appliedFilters: activeReport.activeFilters.value }"
+				:export-source="exportSource"
 				title="Target Tracking"
 				:generated="generated"
 				:loading="loading"
@@ -195,7 +195,7 @@
 											type="text"
 											class="tt-reason-input"
 											placeholder="Add reason…"
-											:aria-label="`Reason for ${row.date} ${row.department}`"
+											:aria-label="`Reason for ${formatTargetDate(row.date)} ${row.department}`"
 											@blur="commitReason(row)"
 											@keydown.enter.prevent="$event.target.blur()"
 										/>
@@ -458,11 +458,8 @@
 						<header class="tt-day-card__header">
 							<div class="tt-day-card__identity">
 								<div class="tt-day-card__date">
-									<span>{{ dateBadgeParts(group.date).day }}</span>
-									<div>
-										<p>{{ dateBadgeParts(group.date).month }}</p>
-										<h3>{{ dateBadgeParts(group.date).year }}</h3>
-									</div>
+									<span aria-hidden="true"><i class="pi pi-calendar" /></span>
+									<h3>{{ formatTargetDate(group.date) }}</h3>
 								</div>
 								<span
 									class="tt-day-status"
@@ -511,7 +508,7 @@
 												class="tt-number-input"
 												:class="{ 'is-modified': isPlannedEntryModified(entry) }"
 												:disabled="targetsSaving"
-												:aria-label="`Planned Target for ${entry.target_date} ${entry.department}`"
+												:aria-label="`Planned Target for ${formatTargetDate(entry.target_date)} ${entry.department}`"
 												placeholder="0"
 												@input="markTargetsDirty"
 												@blur="handlePlannedInputBlur"
@@ -545,6 +542,7 @@ import {
 } from "../../../api/planning.js"
 import DateField from "../../../components/common/DateField.vue"
 import ReportDocumentLink from "../../../components/reports/ReportDocumentLink.vue"
+import { appliedFilterLabels } from "../../../components/reports/reportExport.js"
 import ReportRunStatus from "../../../components/reports/ReportRunStatus.vue"
 import ReportShell from "../../../components/reports/ReportShell.vue"
 import { todayIso } from "../../../components/reports/reportUtils.js"
@@ -797,6 +795,13 @@ onBeforeUnmount(() => {
 	window.removeEventListener("keydown", handleGlobalKeydown)
 })
 
+const EXPORT_FILTER_FIELDS = [
+	{ fieldname: "mode", label: "Report Mode", fieldtype: "Data" },
+	{ fieldname: "date", label: "Date", fieldtype: "Date" },
+	{ fieldname: "from_date", label: "From Date", fieldtype: "Date" },
+	{ fieldname: "to_date", label: "To Date", fieldtype: "Date" },
+]
+
 const shellActions = computed(() => [
 	{
 		label: "Download",
@@ -805,6 +810,11 @@ const shellActions = computed(() => [
 		command: () => activeReport.value.download(),
 	},
 ])
+
+const exportSource = computed(() => ({
+	reportKey: activeReportKey.value,
+	appliedFilters: appliedFilterLabels(EXPORT_FILTER_FIELDS, activeReport.value.activeFilters.value || {}),
+}))
 
 const displayedRequest = computed(() => activeReport.value.activeFilters.value || reportRequestFilters())
 
@@ -871,13 +881,6 @@ function isDateStart(index) {
 
 function isAlternateDate(date) {
 	return alternateDates.value.has(date)
-}
-
-function dateBadgeParts(iso) {
-	const parts = formatTargetDate(iso).split("-")
-	if (parts.length !== 3) return { day: iso, month: "", year: "" }
-	const yearMatch = /^(\d{4})-/.exec(String(iso || ""))
-	return { day: parts[0], month: parts[1], year: yearMatch ? yearMatch[1] : `20${parts[2]}` }
 }
 
 function configuredCount(rows) {
@@ -1805,27 +1808,20 @@ async function savePlanned() {
 
 .tt-day-card__date > span {
 	display: grid;
-	width: 38px;
-	height: 38px;
+	width: 34px;
+	height: 34px;
 	border-radius: var(--erp-control-radius);
 	background: var(--erp-accent);
 	color: var(--erp-on-accent);
-	font-size: 15px;
+	font-size: 14px;
 	font-weight: 800;
 	place-items: center;
 }
 
-.tt-day-card__date p {
-	margin: 0;
-	color: var(--erp-text-muted);
-	font-size: var(--erp-font-size-min);
-	font-weight: 800;
-	text-transform: uppercase;
-}
-
 .tt-day-card__date h3 {
-	margin: 1px 0 0;
-	font-size: 13px;
+	margin: 0;
+	font-size: 14px;
+	font-variant-numeric: tabular-nums;
 }
 
 .tt-day-card__counts {

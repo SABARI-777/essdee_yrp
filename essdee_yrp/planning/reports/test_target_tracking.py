@@ -13,6 +13,34 @@ from essdee_yrp.web_reports import get_reports
 
 
 class TestTargetTrackingLogic(TestCase):
+	def test_format_short_date_and_generate_summary_use_dd_mm_yyyy(self):
+		self.assertEqual(report._format_short_date("2026-12-08"), "08-12-2026")
+		self.assertEqual(report._format_short_date("2026-01-22"), "22-01-2026")
+		self.assertIn(
+			"08-12-2026",
+			report._format_generate_summary(
+				generated_dates=["2026-12-08"],
+				skipped_future_dates=[],
+				skipped_empty_dates=[],
+			),
+		)
+		self.assertIn(
+			"08-12-2026",
+			report._format_generate_summary(
+				generated_dates=[],
+				skipped_future_dates=["2026-12-08"],
+				skipped_empty_dates=[],
+			),
+		)
+		self.assertIn(
+			"08-12-2026",
+			report._format_generate_summary(
+				generated_dates=[],
+				skipped_future_dates=[],
+				skipped_empty_dates=["2026-12-08"],
+			),
+		)
+
 	def test_resolve_date_range_single_and_30_day_custom_limit(self):
 		self.assertEqual(
 			report.resolve_date_range({"mode": "date", "date": "2026-01-22"}),
