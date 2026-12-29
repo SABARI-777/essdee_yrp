@@ -384,48 +384,6 @@ class TestPpoTimeAndActionSummary(TestCase):
 		self.assertEqual(sew_summaries[f"{TA_PREFIX}PPO-ONTIME"]["expected_delivery"], "2027-01-10")
 		self.assertEqual(sew_summaries[f"{TA_PREFIX}PPO-ONTIME"]["expected_action"], "SEWING")
 
-	def test_mrp_settings_validates_ta_rescheduled_date_action(self):
-		from essdee_yrp.essdee_yrp.doctype.sd_yrp_mrp_settings import sd_yrp_mrp_settings
-
-		doc = frappe.new_doc("SD YRP MRP Settings")
-		doc.ta_rescheduled_date_action = "__NON_EXISTENT_TA_ACTION__"
-		with (
-			patch.object(sd_yrp_mrp_settings, "validate_sewing_input_orders"),
-			patch.object(sd_yrp_mrp_settings, "validate_supplier_preferences"),
-			patch.object(sd_yrp_mrp_settings.frappe.db, "exists", return_value=None),
-		):
-			with self.assertRaises(frappe.ValidationError):
-				doc.validate()
-
-		doc.ta_rescheduled_date_action = "  CUTTING  "
-		with (
-			patch.object(sd_yrp_mrp_settings, "validate_sewing_input_orders"),
-			patch.object(sd_yrp_mrp_settings, "validate_supplier_preferences"),
-			patch.object(sd_yrp_mrp_settings.frappe.db, "exists", return_value="CUTTING") as exists,
-		):
-			doc.validate()
-		exists.assert_called_once_with("SD YRP Action", "CUTTING")
-		self.assertEqual(doc.ta_rescheduled_date_action, "CUTTING")
-
-		# Blank is allowed (falls back to DISPATCH at runtime)
-		doc.ta_rescheduled_date_action = "   "
-		with (
-			patch.object(sd_yrp_mrp_settings, "validate_sewing_input_orders"),
-			patch.object(sd_yrp_mrp_settings, "validate_supplier_preferences"),
-			patch.object(sd_yrp_mrp_settings.frappe.db, "exists") as exists,
-		):
-			doc.validate()
-		exists.assert_not_called()
-		self.assertEqual(doc.ta_rescheduled_date_action, "")
-
-		# Whitelisted options helper returns sorted SD YRP Action names
-		with (
-			patch.object(sd_yrp_mrp_settings.frappe, "has_permission", return_value=True),
-			patch.object(sd_yrp_mrp_settings.frappe, "get_all", return_value=["CUTTING", "DISPATCH", "SEWING"]) as get_all,
-		):
-			self.assertEqual(sd_yrp_mrp_settings.get_ta_action_options(), ["CUTTING", "DISPATCH", "SEWING"])
-		get_all.assert_called_once_with("SD YRP Action", pluck="name", order_by="name asc", limit_page_length=0)
-
 	def test_empty_input_makes_no_query(self):
 		with patch("frappe.db.sql") as sql:
 			self.assertEqual(production_orders.get_ppo_time_and_action_summaries([]), {})

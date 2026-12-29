@@ -248,9 +248,9 @@
   {
    "description": "Time and Action step whose Rescheduled Date is shown in the Planning Dashboard T&A Resc Date column. Defaults to DISPATCH when blank.",
    "fieldname": "ta_rescheduled_date_action",
-   "fieldtype": "Select",
+   "fieldtype": "Link",
    "label": "Dashboard T&A Resc Date Action",
-   "options": ""
+   "options": "SD YRP Action"
   },
   {
    "fieldname": "additional_grn_submit_role",
@@ -759,7 +759,7 @@
  ],
  "issingle": 1,
  "links": [],
- "modified": "2026-12-29 06:30:00.000000",
+ "modified": "2026-12-29 19:20:00.000000",
  "modified_by": "Administrator",
  "module": "Essdee YRP",
  "name": "SD YRP MRP Settings",
