@@ -403,35 +403,25 @@ class TestTargetTrackingLogic(TestCase):
 		self.assertEqual(pack_final["primary_values"], ["36", "38"])
 		self.assertEqual(pack_final["rows"], [{"attributes": {"Colour": "White"}, "values": {"36": 120.0, "38": 180.0}, "total_qty": 300.0}])
 
-	def test_hooks_register_generated_date_refresh_only_and_no_scheduled_auto_sync(self):
-		expected_handler = "essdee_yrp.planning.reports.target_tracking.refresh_generated_target_tracking_on_source_change"
+	def test_hooks_register_no_target_tracking_doc_events_or_scheduled_sync(self):
 		for doctype, events in (app_hooks.doc_events or {}).items():
 			for event_name, handlers in (events or {}).items():
 				handler_list = handlers if isinstance(handlers, (list, tuple)) else [handlers]
 				for handler in handler_list:
 					self.assertNotIn(
-						"invalidate_target_tracking_snapshot",
+						"target_tracking",
 						str(handler),
-						f"Unexpected invalidation hook on {doctype}.{event_name}",
+						f"Unexpected Target Tracking doc_event on {doctype}.{event_name}",
 					)
-		# Delete hooks must run on after_delete (after SQL DELETE), never on_trash.
-		sewing_hooks = app_hooks.doc_events["SD YRP Sewing Plan Entry Detail"]
-		self.assertEqual(sewing_hooks["on_update"], expected_handler)
-		self.assertEqual(sewing_hooks["after_delete"], expected_handler)
-		self.assertNotIn("on_trash", sewing_hooks)
-		laysheet_hooks = app_hooks.doc_events["SD YRP Cutting LaySheet"]
-		self.assertEqual(laysheet_hooks["after_delete"], expected_handler)
-		self.assertNotIn("on_trash", laysheet_hooks)
 
-		# Midnight scheduler must NOT auto-generate new dates.
 		for schedule_type, entries in (app_hooks.scheduler_events or {}).items():
 			values = entries.values() if isinstance(entries, dict) else [entries]
 			for group in values:
 				for handler in group if isinstance(group, (list, tuple)) else [group]:
 					self.assertNotIn(
-						"sync_daily_target_tracking_snapshots",
+						"target_tracking",
 						str(handler),
-						f"Unexpected automatic scheduler hook in {schedule_type}",
+						f"Unexpected Target Tracking scheduler hook in {schedule_type}",
 					)
 
 
@@ -736,111 +726,6 @@ class TestTargetTrackingPersistence(TestCase):
 				{"target_date": ["in", [fake_today, next_day, future_date, empty_past_date]]},
 			)
 			frappe.db.commit()
-
-	def test_auto_refresh_updates_already_generated_dates_on_cancel_and_never_creates_ungenerated_dates(self):
-		# 1. Source change on an UN-GENERATED date does NOT query collectors and creates 0 records.
-		ungenerated_doc = frappe._dict(
-			doctype="SD YRP Sewing Plan Entry Detail",
-			entry_date=self.TEST_DATE_NEXT,
-		)
-		with patch.object(report, "_collect_actuals_for_spans", side_effect=AssertionError("must not auto-fetch")):
-			report.refresh_generated_target_tracking_on_source_change(ungenerated_doc)
-		self.assertEqual(frappe.db.count(report.DOCTYPE, {"target_date": self.TEST_DATE_NEXT}), 0)
-
-		# 2. Generate TEST_DATE with both Auto Cutting and Sewing Line 1 data, plus a Planned Target on Sewing Line 1.
-		with patch.object(
-			report,
-			"_collect_actuals_for_spans",
-			return_value=(
-				{
-					(self.TEST_DATE, "Auto Cutting", "Tommy"): 5000.0,
-					(self.TEST_DATE, "Sewing Line 1", "Roy"): 1000.0,
-				},
-				{(self.TEST_DATE, "Sewing Line 1", "Roy"): 900.0},
-				{},
-			),
-		):
-			report.generate_target_tracking(mode="date", date=self.TEST_DATE)
-		report.save_planned_targets(
-			[{"target_date": self.TEST_DATE, "department": "Sewing Line 1", "planned_target": 1200}]
-		)
-		report.save_reason(self.TEST_DATE, "Sewing Line 1", reason="Shift A")
-
-		# 3. Sewing Line 1 entry is cancelled -> hook runs (even for a non-Administrator session without clobbering form_dict/sid).
-		prev_sid = getattr(frappe.local.session, "sid", None)
-		frappe.local.form_dict["keep_me"] = "yes"
-		cancelled_sewing = frappe._dict(
-			doctype="SD YRP Sewing Plan Entry Detail",
-			entry_date=self.TEST_DATE,
-		)
-		try:
-			frappe.local.session.user = "test-operator@example.com"
-			with patch.object(
-				report,
-				"_collect_actuals_for_spans",
-				return_value=({(self.TEST_DATE, "Auto Cutting", "Tommy"): 5000.0}, {}, {}),
-			):
-				report.refresh_generated_target_tracking_on_source_change(cancelled_sewing)
-			self.assertEqual(frappe.local.session.user, "test-operator@example.com")
-			self.assertEqual(frappe.local.form_dict.get("keep_me"), "yes")
-			self.assertEqual(getattr(frappe.local.session, "sid", None), prev_sid)
-		finally:
-			frappe.local.session.user = "Administrator"
-			frappe.local.form_dict.pop("keep_me", None)
-
-		after_cancel = {r["department"]: r for r in report.run({"mode": "date", "date": self.TEST_DATE})["result"]}
-		self.assertEqual(after_cancel["Auto Cutting"]["achieved_target"], 5000.0)
-		self.assertEqual(after_cancel["Sewing Line 1"]["achieved_target"], 0.0)
-		self.assertIsNone(after_cancel["Sewing Line 1"]["checking_op"])
-		self.assertEqual(after_cancel["Sewing Line 1"]["style"], "")
-		self.assertEqual(after_cancel["Sewing Line 1"]["planned_target"], 1200.0)
-		self.assertEqual(after_cancel["Sewing Line 1"]["diff"], -1200.0)
-		self.assertEqual(after_cancel["Sewing Line 1"]["achieved_pct"], 0.0)
-		self.assertEqual(after_cancel["Sewing Line 1"]["reason"], "Shift A")
-
-		# 4. Pre-deploy invalidated rows (snapshot_synced_on=NULL but achieved_target>0) are ALSO auto-refreshed on cancel,
-		#    while planned-target-only rows (no actuals, snapshot_synced_on=NULL) are never touched.
-		frappe.db.set_value(
-			report.DOCTYPE,
-			{"target_date": self.TEST_DATE},
-			"snapshot_synced_on",
-			None,
-			update_modified=False,
-		)
-		cancelled_cutting = frappe._dict(
-			doctype="SD YRP Cutting LaySheet",
-			bundle_generated_date=self.TEST_DATE,
-		)
-		with patch.object(report, "_collect_actuals_for_spans", return_value=({}, {}, {})):
-			report.refresh_generated_target_tracking_on_source_change(cancelled_cutting)
-		self.assertEqual(frappe.db.count(report.DOCTYPE, {"target_date": self.TEST_DATE}), 1)
-		after_all_cancel = {r["department"]: r for r in report.run({"mode": "date", "date": self.TEST_DATE})["result"]}
-		self.assertEqual(after_all_cancel["Auto Cutting"]["achieved_target"], 0.0)
-		self.assertEqual(after_all_cancel["Sewing Line 1"]["planned_target"], 1200.0)
-		self.assertEqual(after_all_cancel["Sewing Line 1"]["reason"], "Shift A")
-
-		# 5. Savepoint error handling: QueryDeadlockError must propagate (never masked by missing savepoint),
-		#    and inner frappe.throw() must not leak messages into frappe.local.message_log.
-		with (
-			patch.object(report, "refresh_generated_target_tracking_dates", side_effect=frappe.QueryDeadlockError()),
-			patch.object(report.frappe.db, "rollback") as rollback_mock,
-		):
-			with self.assertRaises(frappe.QueryDeadlockError):
-				report.refresh_generated_target_tracking_on_source_change(cancelled_sewing)
-		rollback_mock.assert_not_called()
-
-		msg_before = len(getattr(frappe.local, "message_log", []))
-		with (
-			patch.object(
-				report,
-				"refresh_generated_target_tracking_dates",
-				side_effect=lambda _dates: frappe.throw("Simulated inner failure"),
-			),
-			patch.object(report.frappe, "log_error") as log_error_mock,
-		):
-			report.refresh_generated_target_tracking_on_source_change(cancelled_sewing)
-		log_error_mock.assert_called_once()
-		self.assertEqual(len(getattr(frappe.local, "message_log", [])), msg_before)
 
 	def test_sync_snapshots_handles_invalidation_pruning_and_preserves_targets_and_reasons(self):
 		details = {}
