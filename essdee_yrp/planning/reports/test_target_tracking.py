@@ -441,6 +441,16 @@ class TestTargetTrackingLogic(TestCase):
 					)
 
 
+class TestTargetTrackingRoles(TestCase):
+	def test_only_production_planner_and_system_manager_can_edit(self):
+		path = frappe.get_app_path(
+			"essdee_yrp", "essdee_yrp", "doctype", "sd_yrp_target_tracking", "sd_yrp_target_tracking.json"
+		)
+		permissions = frappe.get_file_json(path)["permissions"]
+		editors = {row["role"] for row in permissions if row.get("write") or row.get("create") or row.get("delete")}
+		self.assertEqual(editors, {"Production Planner", "System Manager"})
+
+
 class TestTargetTrackingPersistence(TestCase):
 	TEST_DATE = "2026-02-14"
 	TEST_DATE_NEXT = "2026-02-15"

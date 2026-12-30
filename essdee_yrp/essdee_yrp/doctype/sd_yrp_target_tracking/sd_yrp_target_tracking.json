@@ -150,7 +150,7 @@
  ],
  "index_web_pages_for_search": 1,
  "links": [],
- "modified": "2026-12-26 20:05:00.000000",
+ "modified": "2026-12-30 17:55:00.000000",
  "modified_by": "Administrator",
  "module": "Essdee YRP",
  "name": "SD YRP Target Tracking",
@@ -181,64 +181,49 @@
    "write": 1
   },
   {
-   "create": 1,
-   "delete": 1,
    "email": 1,
    "export": 1,
    "print": 1,
    "read": 1,
    "report": 1,
    "role": "Manufacturing Manager",
-   "share": 1,
-   "write": 1
+   "share": 1
   },
   {
-   "create": 1,
-   "delete": 1,
    "email": 1,
    "export": 1,
    "print": 1,
    "read": 1,
    "report": 1,
    "role": "Factory Manager",
-   "share": 1,
-   "write": 1
+   "share": 1
   },
   {
-   "create": 1,
-   "delete": 1,
    "email": 1,
    "export": 1,
    "print": 1,
    "read": 1,
    "report": 1,
    "role": "Merchandiser",
-   "share": 1,
-   "write": 1
+   "share": 1
   },
   {
-   "create": 1,
    "export": 1,
    "read": 1,
    "report": 1,
-   "role": "Manufacturing User",
-   "write": 1
+   "role": "Manufacturing User"
   },
   {
-   "create": 1,
    "export": 1,
    "read": 1,
    "report": 1,
-   "role": "IE Manager",
-   "write": 1
+   "role": "IE Manager"
   },
   {
-   "create": 1,
    "export": 1,
    "read": 1,
    "report": 1,
-   "role": "IE User",
-   "write": 1
+   "role": "IE User"
   }
  ],
  "search_fields": "target_date,department",
