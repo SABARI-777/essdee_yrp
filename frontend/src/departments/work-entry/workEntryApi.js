@@ -9,11 +9,19 @@ export function getWorkEntryContext(departmentScope = "") {
 	return callRead(`${WORK_ENTRY}.get_work_entry_context`, params)
 }
 
-export function getGrnOptions({ operation = null, lot = null, excludeEntry = null } = {}) {
+export function getGrnOptions({
+	operation = null,
+	lot = null,
+	excludeEntry = null,
+	entryType = null,
+	departmentScope = "",
+} = {}) {
 	const params = {}
 	if (operation) params.operation = operation
 	if (lot) params.lot = lot
 	if (excludeEntry) params.exclude_entry = excludeEntry
+	if (entryType) params.entry_type = entryType
+	if (departmentScope) params.department_scope = departmentScope
 	return callRead(`${WORK_ENTRY}.get_grn_options`, params)
 }
 

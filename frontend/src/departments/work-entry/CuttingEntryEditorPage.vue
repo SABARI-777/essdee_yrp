@@ -368,14 +368,23 @@
 						<label class="erp-field-label" for="we-cut-add-lot">Lot</label>
 						<LinkField
 							input-id="we-cut-add-lot"
-							v-model="addRowForm.lot"
+							:model-value="addRowForm.lot"
+							:reset-version="addRowLotResetVersion"
 							doctype="SD YRP Lot"
 							:search-handler="searchLots"
+							:disabled="!cuttingLotChoices.length"
 							:show-open-button="false"
 							:allow-create="false"
-							placeholder="Search lot…"
+							:show-validation-message="false"
+							:delay="0"
+							:placeholder="addRowForm.item ? (cuttingLotChoices.length ? 'Search lot for item…' : 'No lots for item') : (cuttingLotChoices.length ? 'Search lot…' : 'No lots available')"
 							show-clear
+							@update:model-value="onAddLotModelUpdate"
+							@select="onAddLotSelect"
+							@clear="onAddLotClear"
 						/>
+						<span v-if="selectedAddLotMeta?.production_detail" class="we-field-note">{{ selectedAddLotMeta.production_detail }}</span>
+						<span v-else-if="selectedAddLotMeta?.is_folding_lot" class="we-field-note">Folding Lot</span>
 					</div>
 					<div class="we-form-field">
 						<label class="erp-field-label" for="we-cut-add-item">
@@ -383,14 +392,22 @@
 						</label>
 						<LinkField
 							input-id="we-cut-add-item"
-							v-model="addRowForm.item"
+							:model-value="addRowForm.item"
+							:reset-version="addRowItemResetVersion"
 							doctype="Item"
 							:search-handler="searchItems"
+							:disabled="Boolean(addRowForm.lot) || !cuttingItemChoices.length"
 							:show-open-button="false"
 							:allow-create="false"
-							placeholder="Search item…"
-							show-clear
+							:show-validation-message="false"
+							:delay="0"
+							:show-clear="!addRowForm.lot && Boolean(addRowForm.item)"
+							:placeholder="cuttingItemChoices.length ? 'Search item…' : 'No items available'"
+							@update:model-value="onAddItemModelUpdate"
+							@select="onAddItemSelect"
+							@clear="onAddItemClear"
 						/>
+						<span v-if="addRowForm.lot" class="we-field-note">Auto-set from lot (clear lot to change)</span>
 					</div>
 				</div>
 				<div class="we-add-row-grid">
@@ -464,13 +481,13 @@ import WorkEntryConfirmDialog from "./WorkEntryConfirmDialog.vue"
 import {
 	bulkDeleteWorkEntries,
 	fetchCuttingProduction,
+	getGrnOptions,
 	getRateMap,
 	getWorkEntry,
 	getWorkEntryContext,
 	listPieceRateCutters,
 	listWorkEntries,
 	saveWorkEntry,
-	searchLocalLink,
 	submitCuttingBatch,
 } from "./workEntryApi.js"
 import {
@@ -545,9 +562,13 @@ const triedAction = ref("save")
 const serverErrors = ref([])
 
 const pieceRateCutters = ref([])
+const cuttingGrnOptions = ref({ lots: [], items: [], combinations: [] })
 const addRowVisible = ref(false)
 const addRowError = ref("")
 const addRowForm = ref({ cutter: "", lot: "", item: "", uom: "Pcs", qty: "" })
+const addRowItemAutoSetFromLot = ref(false)
+const addRowLotResetVersion = ref(0)
+const addRowItemResetVersion = ref(0)
 const deletedRowNotice = ref("")
 const undoDeletedRow = ref(null)
 let deleteNoticeTimer = null
@@ -782,18 +803,192 @@ function onRowUomChange(rowIndex, nextUom) {
 	}
 }
 
-async function searchLots(txt = "") {
-	const hits = await searchLocalLink("SD YRP Lot", txt, 20)
-	return (hits || []).map((h) => ({ value: h.name, label: h.label || h.name, description: h.description || "" }))
+const FOLDING_LOT_SAMPLE_ITEM = "Sample Item"
+
+const cuttingNormalizedLots = computed(() => {
+	const map = new Map()
+	const rawLots = Array.isArray(cuttingGrnOptions.value?.lots) ? cuttingGrnOptions.value.lots : []
+	for (const l of rawLots) {
+		if (!l?.name) continue
+		const isFolding = Boolean(l.is_folding_lot)
+		const resolvedItem = l.item || (isFolding ? FOLDING_LOT_SAMPLE_ITEM : "")
+		map.set(l.name, {
+			name: l.name,
+			item: resolvedItem,
+			item_name: l.item_name || resolvedItem,
+			production_detail: l.production_detail || "",
+			work_orders: Array.isArray(l.work_orders) ? l.work_orders : [],
+			is_folding_lot: isFolding,
+		})
+	}
+	const rawCombos = Array.isArray(cuttingGrnOptions.value?.combinations) ? cuttingGrnOptions.value.combinations : []
+	for (const c of rawCombos) {
+		if (!c?.lot) continue
+		const existing = map.get(c.lot)
+		if (existing) {
+			if (!existing.is_folding_lot && c.is_folding_lot) existing.is_folding_lot = Boolean(c.is_folding_lot)
+			const fallbackItem = c.item || (existing.is_folding_lot ? FOLDING_LOT_SAMPLE_ITEM : "")
+			if (!existing.item && fallbackItem) existing.item = fallbackItem
+			if (!existing.item_name && (c.item_name || fallbackItem)) existing.item_name = c.item_name || fallbackItem
+			if (!existing.production_detail && c.production_detail) existing.production_detail = c.production_detail
+			continue
+		}
+		const isFolding = Boolean(c.is_folding_lot)
+		const resolvedItem = c.item || (isFolding ? FOLDING_LOT_SAMPLE_ITEM : "")
+		map.set(c.lot, {
+			name: c.lot,
+			item: resolvedItem,
+			item_name: c.item_name || resolvedItem,
+			production_detail: c.production_detail || "",
+			work_orders: Array.isArray(c.work_orders) ? c.work_orders : [],
+			is_folding_lot: isFolding,
+		})
+	}
+	return [...map.values()]
+})
+
+const cuttingItemChoices = computed(() => {
+	const map = new Map()
+	const rawItems = Array.isArray(cuttingGrnOptions.value?.items) ? cuttingGrnOptions.value.items : []
+	for (const it of rawItems) {
+		if (!it?.name) continue
+		map.set(it.name, {
+			name: it.name,
+			item_name: it.item_name || it.name,
+			lots: new Set(Array.isArray(it.lots) ? it.lots.filter(Boolean) : []),
+		})
+	}
+	for (const l of cuttingNormalizedLots.value) {
+		if (!l.item) continue
+		const existing = map.get(l.item)
+		if (existing) {
+			existing.lots.add(l.name)
+			if ((!existing.item_name || existing.item_name === existing.name) && l.item_name) {
+				existing.item_name = l.item_name
+			}
+		} else {
+			map.set(l.item, {
+				name: l.item,
+				item_name: l.item_name || l.item,
+				lots: new Set([l.name]),
+			})
+		}
+	}
+	return [...map.values()].map((entry) => {
+		const lotsArr = [...entry.lots]
+		const count = lotsArr.length
+		const parts = []
+		if (entry.item_name && entry.item_name !== entry.name) parts.push(entry.item_name)
+		if (count) parts.push(`${count} ${count === 1 ? "lot" : "lots"}`)
+		return {
+			name: entry.name,
+			item_name: entry.item_name,
+			lots: lotsArr,
+			label: entry.name,
+			subLabel: parts.join(" · "),
+		}
+	})
+})
+
+const selectedAddItemMeta = computed(() => cuttingItemChoices.value.find((it) => it.name === addRowForm.value.item) || null)
+
+const cuttingLotChoices = computed(() => {
+	const allowedLotSet = selectedAddItemMeta.value?.lots?.length ? new Set(selectedAddItemMeta.value.lots) : null
+	const list = []
+	for (const l of cuttingNormalizedLots.value) {
+		if (addRowForm.value.item) {
+			const matchesItem = l.item === addRowForm.value.item || (allowedLotSet && allowedLotSet.has(l.name))
+			if (!matchesItem) continue
+		}
+		const subParts = []
+		if (l.is_folding_lot) subParts.push("Folding Lot")
+		if (l.production_detail) subParts.push(l.production_detail)
+		if (!addRowForm.value.item && l.item) subParts.push(l.item)
+		list.push({
+			...l,
+			is_folding_lot: Boolean(l.is_folding_lot),
+			label: l.name,
+			subLabel: subParts.join(" · "),
+		})
+	}
+	return list
+})
+
+const selectedAddLotMeta = computed(() => cuttingLotChoices.value.find((l) => l.name === addRowForm.value.lot) || null)
+
+async function searchLots(query = "") {
+	const q = String(query || "").trim().toLowerCase()
+	return cuttingLotChoices.value
+		.filter((l) => !q || l.name.toLowerCase().includes(q) || l.subLabel.toLowerCase().includes(q) || l.item.toLowerCase().includes(q))
+		.map((l) => ({ name: l.name, label: l.name, description: l.subLabel }))
 }
 
-async function searchItems(txt = "") {
-	const hits = await searchLocalLink("Item", txt, 20)
-	return (hits || []).map((h) => ({ value: h.name, label: h.label || h.name, description: h.description || "" }))
+async function searchItems(query = "") {
+	const q = String(query || "").trim().toLowerCase()
+	return cuttingItemChoices.value
+		.filter((it) => !q || it.name.toLowerCase().includes(q) || it.item_name.toLowerCase().includes(q) || it.subLabel.toLowerCase().includes(q))
+		.map((it) => ({ name: it.name, label: it.name, description: it.subLabel }))
+}
+
+function onAddLotChange(val) {
+	const nextLot = String(val || "").trim()
+	addRowForm.value.lot = nextLot
+	if (nextLot) {
+		const lotMeta = cuttingNormalizedLots.value.find((l) => l.name === nextLot)
+		const nextItem = lotMeta?.item || (lotMeta?.is_folding_lot ? FOLDING_LOT_SAMPLE_ITEM : "")
+		if (nextItem) {
+			if (!addRowForm.value.item) addRowItemAutoSetFromLot.value = true
+			addRowForm.value.item = nextItem
+			addRowItemResetVersion.value += 1
+		}
+	} else if (addRowItemAutoSetFromLot.value) {
+		addRowForm.value.item = ""
+		addRowItemResetVersion.value += 1
+		addRowItemAutoSetFromLot.value = false
+	}
+}
+
+function onAddLotModelUpdate(val) {
+	const next = String(val || "").trim()
+	if (next !== addRowForm.value.lot) onAddLotChange(next)
+}
+
+function onAddLotSelect(payload) {
+	onAddLotChange(payload?.name || "")
+}
+
+function onAddLotClear() {
+	onAddLotChange("")
+}
+
+function onAddItemChange(val) {
+	const nextItem = String(val || "").trim()
+	addRowForm.value.item = nextItem
+	addRowItemAutoSetFromLot.value = false
+	addRowLotResetVersion.value += 1
+	if (!nextItem) return
+	const matching = cuttingLotChoices.value
+	if (matching.length === 1) {
+		addRowForm.value.lot = matching[0].name
+	}
+}
+
+function onAddItemModelUpdate(val) {
+	const next = String(val || "").trim()
+	if (next !== addRowForm.value.item) onAddItemChange(next)
+}
+
+function onAddItemSelect(payload) {
+	onAddItemChange(payload?.name || "")
+}
+
+function onAddItemClear() {
+	onAddItemChange("")
 }
 
 function openAddRowDialog() {
 	addRowError.value = ""
+	addRowItemAutoSetFromLot.value = false
 	addRowForm.value = {
 		cutter: cutterSelectOptions.value[0]?.value || "",
 		lot: "",
@@ -801,11 +996,14 @@ function openAddRowDialog() {
 		uom: "Pcs",
 		qty: "",
 	}
+	addRowLotResetVersion.value += 1
+	addRowItemResetVersion.value += 1
 	addRowVisible.value = true
 }
 
 function confirmAddRow() {
 	const selectedCutter = cutterSelectOptions.value.find((c) => c.value === addRowForm.value.cutter)
+	const lot = String(addRowForm.value.lot || "").trim()
 	const item = String(addRowForm.value.item || "").trim()
 	const qty = round2(toNumber(addRowForm.value.qty))
 	if (!selectedCutter) {
@@ -828,10 +1026,10 @@ function confirmAddRow() {
 		cutter: selectedCutter.cutter,
 		employee: selectedCutter.employee,
 		employee_name: cleanEmpName(selectedCutter.employee_name || "", selectedCutter.employee),
-		lot: String(addRowForm.value.lot || "").trim(),
-		production_detail: "",
+		lot,
+		production_detail: selectedAddLotMeta.value?.production_detail || "",
 		item,
-		item_name: item,
+		item_name: selectedAddItemMeta.value?.item_name || selectedAddLotMeta.value?.item_name || item,
 		uom: addRowForm.value.uom || "Pcs",
 		uomExplicit: true,
 		qty,
@@ -1039,16 +1237,22 @@ async function init() {
 	initError.value = ""
 	try {
 		const draftId = route.query.draft ? String(route.query.draft) : ""
-		const [ctx, ratesRes, doc, cuttersRes] = await Promise.all([
+		const [ctx, ratesRes, doc, cuttersRes, grnRes] = await Promise.all([
 			getWorkEntryContext("cutting"),
 			getRateMap("cutting").catch(() => ({ map: {} })),
 			draftId ? getWorkEntry(draftId, "cutting") : Promise.resolve(null),
 			listPieceRateCutters().catch(() => []),
+			getGrnOptions({ entryType: "Cutting", departmentScope: "cutting" }).catch(() => ({
+				lots: [],
+				items: [],
+				combinations: [],
+			})),
 		])
 		if (seq !== initSeq) return
 		context.value = ctx || {}
 		rateMap.value = ratesRes?.by_key || ratesRes?.map || {}
 		pieceRateCutters.value = Array.isArray(cuttersRes) ? cuttersRes : []
+		cuttingGrnOptions.value = grnRes || { lots: [], items: [], combinations: [] }
 		unit.value = ctx?.default_unit || "Unit - 2"
 
 		if (draftId) {

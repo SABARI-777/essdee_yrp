@@ -1726,6 +1726,58 @@ class TestWorkEntryAPI(WorkEntryRoleMixin, FrappeTestCase):
 				{"lots": [], "items": [], "combinations": []},
 			)
 
+	def test_get_grn_options_cutting_work_orders(self):
+		lot_cut_open = _ensure_test_lot("_TEST-WE-LOT-CUT-OPEN", self.item)
+		lot_cut_open2 = _ensure_test_lot("_TEST-WE-LOT-CUT-OPEN2", self.item2)
+		lot_cut_closed = _ensure_test_lot("_TEST-WE-LOT-CUT-CLOSED", self.item)
+		lot_cut_draft = _ensure_test_lot("_TEST-WE-LOT-CUT-DRAFT", self.item)
+		lot_other_proc = _ensure_test_lot("_TEST-WE-LOT-CUT-OTHER", self.item)
+
+		# Qualifying Cutting Work Orders: docstatus=1, open_status="Open", process_name="Cutting"
+		wo_cut_1 = _create_test_work_order(
+			lot_cut_open, self.item, "Cutting", open_status="Open", includes_packing=0, docstatus=1
+		)
+		wo_cut_2 = _create_test_work_order(
+			lot_cut_open2, self.item2, "Cutting", open_status="Open", includes_packing=0, docstatus=1
+		)
+
+		# Excluded: closed, draft, or non-Cutting process
+		_create_test_work_order(
+			lot_cut_closed, self.item, "Cutting", open_status="Close", includes_packing=0, docstatus=1
+		)
+		_create_test_work_order(
+			lot_cut_draft, self.item, "Cutting", open_status="Open", includes_packing=0, docstatus=0
+		)
+		_create_test_work_order(
+			lot_other_proc, self.item, "Ironing and Packing", open_status="Open", includes_packing=1, docstatus=1
+		)
+
+		with self.with_roles(["Cutting User"], user=TEST_CUTTING_USER):
+			opts = work_entry.get_grn_options(entry_type="Cutting", department_scope="cutting")
+			lots_by_name = {row["name"]: row for row in opts["lots"]}
+			items_by_name = {row["name"]: row for row in opts["items"]}
+
+			self.assertIn(lot_cut_open, lots_by_name)
+			self.assertIn(lot_cut_open2, lots_by_name)
+			self.assertNotIn(lot_cut_closed, lots_by_name)
+			self.assertNotIn(lot_cut_draft, lots_by_name)
+			self.assertNotIn(lot_other_proc, lots_by_name)
+
+			self.assertEqual(lots_by_name[lot_cut_open]["item"], self.item)
+			self.assertEqual(lots_by_name[lot_cut_open]["work_orders"], [wo_cut_1])
+			self.assertEqual(lots_by_name[lot_cut_open2]["item"], self.item2)
+			self.assertEqual(lots_by_name[lot_cut_open2]["work_orders"], [wo_cut_2])
+
+			self.assertIn(lot_cut_open, items_by_name[self.item]["lots"])
+			self.assertIn(lot_cut_open2, items_by_name[self.item2]["lots"])
+
+			cut_combos = [c for c in opts["combinations"] if c["lot"] == lot_cut_open]
+			self.assertEqual([c["operation"] for c in cut_combos], ["Cutting"])
+
+		with self.with_roles(["Finishing User"], user=TEST_FINISHING_USER):
+			with self.assertRaises(frappe.PermissionError):
+				work_entry.get_grn_options(entry_type="Cutting", department_scope="cutting")
+
 	def test_fetch_cutting_production_and_submit_cutting_batch(self):
 		cut_date = "2031-10-15"
 		_create_test_laysheet(cut_date, "_TEST-CUTTER-A", self.lot1, self.item, 120)
@@ -2845,6 +2897,18 @@ class TestWorkEntryAPI(WorkEntryRoleMixin, FrappeTestCase):
 		)
 		self.assertEqual([r["name"] for r in closed_opts["lots"]], [closed_folding_lot])
 		self.assertEqual(closed_opts["lots"][0]["item"], "Sample Item")
+
+		# Cutting scope also includes open Folding Lots with Sample Item (and excludes closed ones)
+		cut_opts = work_entry.get_grn_options(entry_type="Cutting", department_scope="cutting")
+		cut_lots_by_name = {row["name"]: row for row in cut_opts["lots"]}
+		self.assertIn(open_folding_lot, cut_lots_by_name)
+		self.assertIn(wo_folding_lot, cut_lots_by_name)
+		self.assertNotIn(closed_folding_lot, cut_lots_by_name)
+		self.assertEqual(cut_lots_by_name[open_folding_lot]["item"], "Sample Item")
+		self.assertTrue(cut_lots_by_name[open_folding_lot]["is_folding_lot"])
+		cut_folding_combos = [c for c in cut_opts["combinations"] if c["lot"] == open_folding_lot]
+		self.assertEqual([c["operation"] for c in cut_folding_combos], ["Cutting"])
+		self.assertTrue(all(c["item"] == "Sample Item" and c["is_folding_lot"] for c in cut_folding_combos))
 
 		# search_local_link exposes Sample Item for Rate List & maps Folding Lot item to Sample Item
 		item_hits = work_entry.search_local_link("Item", txt="Sample Item")

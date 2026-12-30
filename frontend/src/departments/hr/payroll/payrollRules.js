@@ -363,7 +363,7 @@ const STEP_COLUMNS = {
 		column("hra_rate", "HRA rate", { short: "HRA rate", blankZero: true, title: "HRA per day for Shift employees (Shift rate − Min wages, minimum 0); 0 for Piece Rate" }),
 		column("shift_count", "Shifts", { kind: "number", blankZero: true }),
 		column("payable_days", "PF shifts", { short: "PF sh.", kind: "number", blankZero: true, title: "General shifts; PF is worked out on these" }),
-		column("ot_shifts", "OT shifts", { short: "OT sh.", kind: "number", blankZero: true, title: "Statutory OT shifts (excludes Sunday / excess shifts)" }),
+		column("ot_shifts", "OT shifts", { short: "OT sh.", kind: "number", blankZero: true, title: "Statutory OT shifts (capped at 0.5/day; overflow and Sunday work go to excess)" }),
 		column("piece_amount", "Piece ₹", { short: "Piece", blankZero: true }),
 		column("pf_salary", "PF salary", { short: "PF sal.", blankZero: true, title: "PF wage base (PF shifts × Min wages)" }),
 		column("hra", "HRA", { short: "HRA", blankZero: true, title: "Statutory HRA on PF + OT shifts ((Shift rate − Min wages) × (PF shifts + OT shifts))" }),

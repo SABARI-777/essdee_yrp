@@ -835,7 +835,10 @@ def get_grn_options(operation="", lot="", exclude_entry="", entry_type="Manual",
 	profile = _resolve_role_profile(scope)
 	allowed_ops = list(profile["allowed_operations"])
 	normalized_type = str(entry_type or "Manual").strip()
-	if normalized_type == "Manual":
+	is_cutting = normalized_type == "Cutting" or scope == "cutting"
+	if is_cutting:
+		allowed_ops = [op for op in allowed_ops if op in CUTTING_SCOPE_OPERATIONS]
+	elif normalized_type == "Manual":
 		allowed_ops = [op for op in allowed_ops if op in FINISHING_OPERATIONS]
 
 	op_filter = str(operation or "").strip()
@@ -851,13 +854,22 @@ def get_grn_options(operation="", lot="", exclude_entry="", entry_type="Manual",
 	if not target_ops:
 		return {"lots": [], "items": [], "combinations": []}
 
-	wo_filters = {
-		"docstatus": 1,
-		"open_status": "Open",
-		"includes_packing": 1,
-		"lot": ["is", "set"],
-		"item": ["is", "set"],
-	}
+	if is_cutting:
+		wo_filters = {
+			"docstatus": 1,
+			"open_status": "Open",
+			"process_name": "Cutting",
+			"lot": ["is", "set"],
+			"item": ["is", "set"],
+		}
+	else:
+		wo_filters = {
+			"docstatus": 1,
+			"open_status": "Open",
+			"includes_packing": 1,
+			"lot": ["is", "set"],
+			"item": ["is", "set"],
+		}
 	if lot_filter:
 		wo_filters["lot"] = lot_filter
 
@@ -874,7 +886,7 @@ def get_grn_options(operation="", lot="", exclude_entry="", entry_type="Manual",
 	open_folding_lots: list[dict] = []
 	sample_item_code = FOLDING_LOT_SAMPLE_ITEM
 	sample_item_name = FOLDING_LOT_SAMPLE_ITEM
-	if normalized_type == "Manual" and frappe.db.exists("DocType", "SD YRP Lot"):
+	if frappe.db.exists("DocType", "SD YRP Lot"):
 		folding_filters: dict = {"is_folding_lot": 1}
 		if lot_filter:
 			folding_filters["name"] = lot_filter
@@ -996,11 +1008,12 @@ def get_grn_options(operation="", lot="", exclude_entry="", entry_type="Manual",
 		if wo_lot not in item_entry["lots"]:
 			item_entry["lots"].append(wo_lot)
 
+		target_uoms = CUTTING_UOMS if is_cutting else UOMS
 		for op in target_ops:
 			rate_rec = rate_by_key.get(f"{wo_item}||{op}||{DEFAULT_UOM}")
 			rates_by_uom = {
 				u: rate_by_key.get(f"{wo_item}||{op}||{u}")
-				for u in UOMS
+				for u in target_uoms
 				if rate_by_key.get(f"{wo_item}||{op}||{u}")
 			}
 			combinations.append(
@@ -1358,6 +1371,8 @@ def submit_cutting_batch(values, name=None) -> dict:
 		item = str(raw_row.get("item") or "").strip()
 		if not item:
 			frappe.throw(_("Row {0}: Item is required.").format(idx), frappe.ValidationError)
+		if item.lower() == FOLDING_LOT_SAMPLE_ITEM.lower() and not frappe.db.exists("Item", item):
+			item = ensure_folding_sample_item()
 		qty = flt(raw_row.get("qty"))
 		if qty <= 0:
 			frappe.throw(_("Row {0}: Qty must be greater than 0.").format(idx), frappe.ValidationError)
