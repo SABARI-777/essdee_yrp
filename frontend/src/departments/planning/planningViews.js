@@ -173,6 +173,7 @@ export const PLANNING_PRODUCTION_REPORTS = [
 	{ key: "multi_ccr", value: "multi-ccr", label: "Multi CCR", icon: "pi pi-chart-scatter" },
 	{ key: "ppo_report", value: "ppo-report", label: "PPO Report", icon: "pi pi-file" },
 	{ key: "supplier_pending", value: "supplier-pending", label: "Supplier Pending Report", icon: "pi pi-hourglass" },
+	{ key: "target_tracking", value: "target-tracking", label: "Target Tracking", icon: "pi pi-bullseye" },
 ]
 
 export function visibleProductionReports(reports = {}) {

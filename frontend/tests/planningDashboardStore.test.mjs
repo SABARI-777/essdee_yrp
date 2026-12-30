@@ -74,3 +74,77 @@ test("loadProcessStatus reuses cached dashboard payload without refetching it", 
 	assert.equal(dashboardCalls, 2)
 	assert.equal(statusCalls, 2)
 })
+
+test("invalidate clears cached payloads while preserving filters, and forced Dashboard refresh clears Process Status", async () => {
+	let dashboardCalls = 0
+	let statusCalls = 0
+	const store = createPlanningDashboardStore({
+		fetchDashboard: async () => {
+			dashboardCalls += 1
+			return { as_of: `2026-12-25#${dashboardCalls}`, ppos: {}, lots: [] }
+		},
+		fetchProcessStatus: async () => {
+			statusCalls += 1
+			return { processes: [], lots: { count: statusCalls } }
+		},
+	})
+
+	store.state.dashboardFilters.location = ["Tiruppur"]
+	await store.loadProcessStatus()
+	assert.equal(dashboardCalls, 1)
+	assert.equal(statusCalls, 1)
+
+	// Forced Dashboard refresh invalidates cached Process Status so switching tabs reloads fresh cells.
+	await store.loadDashboard({ force: true })
+	assert.equal(dashboardCalls, 2)
+	assert.equal(store.state.processStatus, null)
+	await store.loadProcessStatus()
+	assert.equal(dashboardCalls, 2)
+	assert.equal(statusCalls, 2)
+
+	// invalidate() clears cached payloads after a PPO mutation without wiping the user's active filters.
+	store.invalidate()
+	assert.equal(store.state.dashboard, null)
+	assert.equal(store.state.processStatus, null)
+	assert.deepEqual(store.state.dashboardFilters.location, ["Tiruppur"])
+})
+
+test("newer forced refresh wins over slower earlier in-flight request", async () => {
+	const resolvers = []
+	const store = createPlanningDashboardStore({
+		fetchDashboard: () => new Promise((resolve) => resolvers.push(resolve)),
+	})
+
+	const slowFirst = store.loadDashboard()
+	const fastSecond = store.loadDashboard({ force: true })
+	await Promise.resolve()
+
+	resolvers[1]({ as_of: "2026-12-25#newer", ppos: {}, lots: [] })
+	await fastSecond
+	assert.equal(store.state.dashboard.as_of, "2026-12-25#newer")
+	assert.equal(store.state.dashboardLoading, false)
+
+	resolvers[0]({ as_of: "2026-12-25#stale", ppos: {}, lots: [] })
+	await slowFirst
+	assert.equal(store.state.dashboard.as_of, "2026-12-25#newer")
+})
+
+test("forced Dashboard refresh resets processStatusLoading when a Process Status request was in flight", async () => {
+	let releaseStatus
+	const store = createPlanningDashboardStore({
+		fetchDashboard: async () => ({ as_of: "2026-12-25", ppos: {}, lots: [] }),
+		fetchProcessStatus: () => new Promise((resolve) => { releaseStatus = resolve }),
+	})
+
+	const statusPromise = store.loadProcessStatus()
+	await Promise.resolve()
+	assert.equal(store.state.processStatusLoading, true)
+
+	await store.loadDashboard({ force: true })
+	assert.equal(store.state.processStatusLoading, false)
+
+	releaseStatus({ processes: [], lots: {} })
+	await statusPromise
+	assert.equal(store.state.processStatus, null)
+	assert.equal(store.state.processStatusLoading, false)
+})

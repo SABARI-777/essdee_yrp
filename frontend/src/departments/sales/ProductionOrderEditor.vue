@@ -37,6 +37,7 @@ import Textarea from "primevue/textarea"
 import { computed, onMounted, reactive, ref, watch } from "vue"
 
 import { getProductionOrderEditor, saveProductionOrder } from "../../api/sales.js"
+import { planningDashboardStore } from "../planning/dashboard/dashboardStore.js"
 import DateField from "../../components/common/DateField.vue"
 import LinkField from "../../components/common/LinkField.vue"
 import WorkspaceLoadError from "../../components/common/WorkspaceLoadError.vue"
@@ -98,7 +99,7 @@ async function applyFilterDefaults() {
 }
 function updateMatrix({ size, field, value }) { if (!matrix.value.items?.[size]) return; matrix.value.items[size][field === "quantity" ? "qty" : "ratio"] = value }
 function itemDetails() { return [{ item: form.item, entries: matrixRows.value.map((row) => ({ attributes: { [matrix.value.primary_attribute || "Size"]: row.size }, qty: row.quantity, ratio: row.ratio, mrp: row.prices.mrp, wholesale: row.prices.wholesale_price, retail: row.prices.retail_price })) }] }
-async function save(submit) { saving.value = submit ? "submit" : "save"; error.value = ""; try { const payload = await saveProductionOrder({ ...form, item_details: itemDetails() }, { name: record.value.name || props.name || null, submit, expectedModified: modified.value }); record.value = payload?.record || {}; modified.value = record.value.modified || modified.value; cleanSignature.value = signature.value; emit("saved", payload?.record || {}) } catch (reason) { error.value = reason?.message || "Unable to save this Production Order." } finally { saving.value = "" } }
+async function save(submit) { saving.value = submit ? "submit" : "save"; error.value = ""; try { const payload = await saveProductionOrder({ ...form, item_details: itemDetails() }, { name: record.value.name || props.name || null, submit, expectedModified: modified.value }); planningDashboardStore.invalidate(); record.value = payload?.record || {}; modified.value = record.value.modified || modified.value; cleanSignature.value = signature.value; emit("saved", payload?.record || {}) } catch (reason) { error.value = reason?.message || "Unable to save this Production Order." } finally { saving.value = "" } }
 onMounted(load)
 watch(() => [props.name, props.duplicateFrom], load)
 </script>

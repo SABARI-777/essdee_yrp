@@ -21,6 +21,49 @@ LIST_FIELDS = (
 )
 
 
+def _open_ta_filters(lot: str | None = None, item: str | None = None) -> dict:
+	filters = {"status": "In Progress"}
+	if lot:
+		filters.update({"against": LOT, "against_id": lot})
+	if item:
+		filters["item"] = item
+	return filters
+
+
+@frappe.whitelist()
+def search_open_time_and_action_actions(
+	txt: str | None = None,
+	lot: str | None = None,
+	item: str | None = None,
+) -> list[dict]:
+	"""Distinct actions entered in open (In Progress) Time and Actions, not all SD YRP Action records."""
+	ta_names = frappe.get_list(
+		TIME_AND_ACTION,
+		filters=_open_ta_filters(lot=lot, item=item),
+		pluck="name",
+		limit_page_length=0,
+	)
+	if not ta_names:
+		return []
+	actions = frappe.db.sql(
+		"""select distinct action
+		from `tabSD YRP Time and Action Detail`
+		where parenttype = %(parenttype)s
+			and parentfield = 'details'
+			and parent in %(parents)s
+			and ifnull(action, '') != ''
+		order by action asc""",
+		{"parenttype": TIME_AND_ACTION, "parents": tuple(ta_names)},
+		pluck=True,
+	)
+	query = (txt or "").strip().lower()
+	return [
+		{"name": action, "label": action}
+		for action in actions
+		if not query or query in action.lower()
+	]
+
+
 @frappe.whitelist()
 def get_open_time_and_actions(
 	lot: str | None = None,
@@ -33,11 +76,7 @@ def get_open_time_and_actions(
 	undated action in sequence (i.e., `action` has no `actual_date` and every preceding action
 	already has an `actual_date`).
 	"""
-	filters = {"status": "In Progress"}
-	if lot:
-		filters.update({"against": LOT, "against_id": lot})
-	if item:
-		filters["item"] = item
+	filters = _open_ta_filters(lot=lot, item=item)
 	if action:
 		matching_parents = frappe.db.sql(
 			"""select parent

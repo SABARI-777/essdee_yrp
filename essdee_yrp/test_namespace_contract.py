@@ -124,7 +124,7 @@ class TestNamespaceContract(unittest.TestCase):
 					self.assertEqual(path.parent.name, slug)
 					self.assertEqual(path.name, f"{slug}.json")
 
-		self.assertEqual(counts, {"DocType": 193, "Report": 26})
+		self.assertEqual(counts, {"DocType": 192, "Report": 26})
 
 	def test_redundant_yrp_segment_is_removed_from_every_owned_doctype(self):
 		doctypes = {name for _path, _data, name in _owned_metadata("DocType")}

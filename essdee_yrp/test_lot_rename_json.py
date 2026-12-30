@@ -24,7 +24,7 @@ class TestStockDimensionRename(IntegrationTestCase):
 
 	def grn_deliverable(self, dimensions):
 		return _insert_child(
-			"SD YRP GRN Deliverable",
+			"YRP GRN Deliverable",
 			item_variant="x",
 			quantity=1,
 			uom="Nos",
@@ -40,10 +40,10 @@ class TestStockDimensionRename(IntegrationTestCase):
 		frappe.rename_doc("SD YRP Lot", old, new)
 
 		self.assertEqual(
-			_json("SD YRP GRN Deliverable", row, "stock_dimensions"),
+			_json("YRP GRN Deliverable", row, "stock_dimensions"),
 			{"lot": new, "received_type": "Accepted"},
 		)
-		self.assertEqual(_json("SD YRP GRN Deliverable", decoy, "stock_dimensions")["lot"], old + "X")
+		self.assertEqual(_json("YRP GRN Deliverable", decoy, "stock_dimensions")["lot"], old + "X")
 
 	def test_lot_rename_rewrites_nested_ui_payload(self):
 		old = self.make_lot()
@@ -73,7 +73,7 @@ class TestStockDimensionRename(IntegrationTestCase):
 		frappe.rename_doc("YRP Received Type", old, new)
 
 		self.assertEqual(
-			_json("SD YRP GRN Deliverable", deliverable, "stock_dimensions")["received_type"], new
+			_json("YRP GRN Deliverable", deliverable, "stock_dimensions")["received_type"], new
 		)
 		self.assertEqual(
 			_json("SD YRP Finishing Plan Detail", keyed, "received_type_json"), {new: 5, "Accepted": 2}

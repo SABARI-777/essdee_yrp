@@ -12,6 +12,7 @@ import { ref } from "vue"
 
 import { revertTimeAndAction } from "../../../api/timeAndAction.js"
 import DocumentConfirmationDialog from "../../../components/documents/DocumentConfirmationDialog.vue"
+import { planningDashboardStore } from "../dashboard/dashboardStore.js"
 import { againstLabel, getRevertMessage } from "./timeAndAction.js"
 
 /** T&A Admin's Revert T&A: confirm, delete the T&A, then emit `reverted` with its name. */
@@ -29,6 +30,7 @@ async function revert() {
 	busy.value = true
 	try {
 		await revertTimeAndAction(name)
+		planningDashboardStore.invalidate()
 		visible.value = false
 		toast.add({ severity: "success", summary: `${name} reverted. Create T&A is available again.`, life: 4000 })
 		emit("reverted", name)

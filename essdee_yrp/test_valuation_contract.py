@@ -405,7 +405,7 @@ class TestEssdeeValuationContract(UnitTestCase):
 		)
 
 		parent_meta = Mock()
-		parent_meta.get_field.return_value = frappe._dict(options="SD YRP GRN Deliverable")
+		parent_meta.get_field.return_value = frappe._dict(options="YRP GRN Deliverable")
 		child_meta = Mock()
 		child_meta.get_field.side_effect = lambda fieldname: (
 			frappe._dict(fieldname=fieldname)
@@ -820,8 +820,8 @@ class TestEssdeeValuationContract(UnitTestCase):
 		)
 
 	def test_grn_child_lineage_is_complete_but_historical_links_are_optional(self):
-		path = Path(__file__).parent / (
-			"essdee_yrp/doctype/sd_yrp_grn_deliverable/sd_yrp_grn_deliverable.json"
+		path = Path(frappe.get_app_path("yrp")) / (
+			"yrp/doctype/yrp_grn_deliverable/yrp_grn_deliverable.json"
 		)
 		fields = {row["fieldname"]: row for row in json.loads(path.read_text())["fields"]}
 		for fieldname in (

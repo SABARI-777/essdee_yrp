@@ -50,7 +50,8 @@ test("Grouping and CSV keep a lot-less PPO without a lot", () => {
 	const line = dashboardCsv([unlinked], false, ppos).split("\n")[1].split(",")
 	assert.deepEqual(line.slice(1, 7), ["PPO-9", "", "VEST-7", "", LOT_NOT_LINKED, ""])
 	const groupedPpoOnly = dashboardCsv([group], true, ppos, "ppo-only").split("\n")[1]
-	assert.ok(groupedPpoOnly.includes("PPO-9,,VEST-7,,Lot not linked,4000"), groupedPpoOnly)
+	// Never falls back to raw boxes in PPO Qty when pieces is unavailable.
+	assert.ok(groupedPpoOnly.includes("PPO-9,,VEST-7,,Lot not linked,,2026-10-15"), groupedPpoOnly)
 })
 
 test("Process Status keeps only lot rows", async () => {
@@ -118,36 +119,48 @@ test("PPO-only status filter enables T&A columns view only for Lot not linked an
 	assert.equal(isPpoOnlyStatusFilter([LOT_NOT_LINKED, LOTS_CLOSED]), false)
 	assert.equal(isPpoOnlyStatusFilter([LOT_NOT_LINKED, "In sewing"]), false)
 	assert.equal(isPpoOnlyStatusFilter([TA_NOT_CREATED]), false)
-	assert.deepEqual(["On Time", "Delayed", TA_NOT_CREATED, "In Progress"].map(taStatusTone), ["green", "red", "red", "blue"])
+	assert.deepEqual([TA_NOT_CREATED, "Completed", "FABRIC PO RELESING", "DISPATCH", null].map(taStatusTone), ["red", "green", "blue", "blue", "neutral"])
 })
 
 test("PPO-only T&A columns sort, group and export to CSV without lot quantity columns", () => {
 	const taRows = [
-		{ ...unlinked, ta_name: "TA-1", ta_status: "On Time", ta_last_action: "FABRIC PO RELESING", ta_last_rescheduled_date: "2026-12-10", ta_last_actual_date: "2026-12-12", ta_expected_delivery: "2026-10-10" },
-		{ ...withPo, ta_name: "TA-2", ta_status: "Delayed", ta_last_action: "FILE RECEIPT", ta_last_rescheduled_date: "2026-12-15", ta_last_actual_date: "2026-12-16", ta_expected_delivery: "2026-11-30" },
+		{ ...unlinked, ta_name: "TA-1", ta_status: "DISPATCH", ta_last_action: "FABRIC PO RELESING", ta_last_rescheduled_date: "2026-12-10", ta_last_actual_date: "2026-12-12", ta_expected_delivery: "2026-10-10" },
+		{ ...withPo, ta_name: "TA-2", ta_status: "CUTTING", ta_last_action: "FILE RECEIPT", ta_last_rescheduled_date: "2026-12-15", ta_last_actual_date: "2026-12-16", ta_expected_delivery: "2026-11-30" },
 		{ ...closed, ta_name: null, ta_status: TA_NOT_CREATED, ta_last_action: null, ta_last_rescheduled_date: null, ta_last_actual_date: null, ta_expected_delivery: null },
+		{ ...unlinked, ppo: "PPO-10", ta_name: "TA-3", ta_status: "Completed", ta_last_action: "DISPATCH", ta_last_rescheduled_date: "2026-12-01", ta_last_actual_date: "2026-12-02", ta_expected_delivery: "2026-10-05" },
 	]
-	assert.deepEqual(sortDashboardRows(taRows, { key: "ta_status", direction: 1 }, ppos).map((row) => row.ppo), ["PPO-8", "PPO-7", "PPO-9"])
-	assert.deepEqual(sortDashboardRows(taRows, { key: "delivery", direction: 1 }, ppos).map((row) => row.ppo), ["PPO-9", "PPO-8", "PPO-7"])
-	assert.deepEqual(sortDashboardRows(taRows, { key: "ta_last_rescheduled_date", direction: -1 }, ppos).map((row) => row.ppo), ["PPO-7", "PPO-9", "PPO-8"])
+	assert.deepEqual(sortDashboardRows(taRows, { key: "ta_status", direction: 1 }, ppos).map((row) => row.ppo), ["PPO-8", "PPO-7", "PPO-9", "PPO-10"])
+	assert.deepEqual(sortDashboardRows(taRows.slice(0, 3), { key: "delivery", direction: 1 }, ppos).map((row) => row.ppo), ["PPO-9", "PPO-8", "PPO-7"])
+	assert.deepEqual(sortDashboardRows(taRows.slice(0, 3), { key: "ta_last_rescheduled_date", direction: -1 }, ppos).map((row) => row.ppo), ["PPO-7", "PPO-9", "PPO-8"])
 
-	const grouped = groupDashboardRows(taRows)
+	const grouped = groupDashboardRows(taRows.slice(0, 3))
 	const ppo9 = grouped.find((row) => row.ppo === "PPO-9")
-	assert.equal(ppo9.ta_status, "On Time")
+	assert.equal(ppo9.ta_status, "DISPATCH")
 	assert.equal(ppo9.ta_last_action, "FABRIC PO RELESING")
 	assert.equal(ppo9.ta_last_rescheduled_date, "2026-12-10")
 	assert.equal(ppo9.delivery, "2026-10-15")
 
-	const csv = dashboardCsv(taRows, false, ppos, true).split("\n")
+	const csv = dashboardCsv(taRows.slice(0, 3), false, ppos, true).split("\n")
 	assert.equal(csv[0], "#,PPO,Lot,Item,Product Category,Status,PPO Qty,PPO Delivery Date,T&A Resc Date,T&A Status")
-	assert.ok(csv[1].includes("PPO-9,,VEST-7,,Lot not linked,4000,2026-10-15,2026-10-10,On Time"), csv[1])
-	assert.ok(csv[2].includes("PPO-7,\"PO-1, PO-2\",TEE,,\"Lot not linked, PO created\",30,2026-11-20,2026-11-30,Delayed"), csv[2])
+	assert.ok(csv[1].includes("PPO-9,,VEST-7,,Lot not linked,,2026-10-15,2026-10-10,DISPATCH"), csv[1])
+	assert.ok(csv[2].includes("PPO-7,\"PO-1, PO-2\",TEE,,\"Lot not linked, PO created\",30,2026-11-20,2026-11-30,CUTTING"), csv[2])
 	assert.ok(csv[3].includes("PPO-8,F-1/1 (Closed),TEE,,\"Lots closed, PPO open\",50,2026-10-20,,T&A Not Created"), csv[3])
 
 	const noLotCsv = dashboardCsv([taRows[0]], false, ppos, "ppo-only", { hideLot: true }).split("\n")
 	assert.equal(noLotCsv[0], "#,PPO,Item,Product Category,Status,PPO Qty,PPO Delivery Date,T&A Resc Date,T&A Status")
-	assert.ok(noLotCsv[1].includes("PPO-9,VEST-7,,Lot not linked,4000,2026-10-15,2026-10-10,On Time"), noLotCsv[1])
+	assert.ok(noLotCsv[1].includes("PPO-9,VEST-7,,Lot not linked,,2026-10-15,2026-10-10,DISPATCH"), noLotCsv[1])
 
 	const poLabelCsv = dashboardCsv([taRows[1]], false, ppos, "ppo-only", { lotLabel: "PO" }).split("\n")
 	assert.equal(poLabelCsv[0], "#,PPO,PO,Item,Product Category,Status,PPO Qty,PPO Delivery Date,T&A Resc Date,T&A Status")
+})
+
+test("Grouped rows keep latest configured T&A rescheduled date across lots", () => {
+	const multiLot = [
+		lot({ lot: "L-A", ppo: "PPO-1", ta_expected_delivery: "2027-01-12", ta_expected_action: "SEWING" }),
+		lot({ lot: "L-B", ppo: "PPO-1", ta_expected_delivery: "2027-01-18", ta_expected_action: "SEWING" }),
+		lot({ lot: "L-C", ppo: "PPO-1", ta_expected_delivery: null, ta_expected_action: null }),
+	]
+	const grouped = groupDashboardRows(multiLot)[0]
+	assert.equal(grouped.ta_expected_delivery, "2027-01-18")
+	assert.equal(grouped.ta_expected_action, "SEWING")
 })

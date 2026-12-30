@@ -95,6 +95,7 @@ import CreateTimeAndActionDialog from "../planning/time-and-action/CreateTimeAnd
 import ProductionOrderTimeAndActionTab from "../planning/time-and-action/ProductionOrderTimeAndActionTab.vue"
 import { createTimeAndActionActions } from "../planning/time-and-action/productionOrderTimeAndAction.js"
 import { useProductionOrderTimeAndAction } from "../planning/time-and-action/useProductionOrderTimeAndAction.js"
+import { planningDashboardStore } from "../planning/dashboard/dashboardStore.js"
 
 const props = defineProps({
 	backTo: { type: String, default: "/sales/production-orders" },
@@ -169,8 +170,8 @@ async function load(refresh = false) {
 	finally { if (sequence === loadSequence) { loading.value = false; acting.value = "" } }
 }
 function openPurchaseOrder(name = "") { selectedPurchaseOrder.value = name; purchaseOrderVisible.value = true }
-function purchaseOrderChanged() { load(true) }
-function timeAndActionCreated() { timeAndAction.load(); activeTab.value = "time_and_action" }
+function purchaseOrderChanged() { planningDashboardStore.invalidate(); load(true) }
+function timeAndActionCreated() { planningDashboardStore.invalidate(); timeAndAction.load(); activeTab.value = "time_and_action" }
 function openLotOcr(lot) { selectedLot.value = lot; lotOcrVisible.value = true }
 function beginAction(command) {
 	if (command === "save") return router.push({ name: props.editRouteName, params: { productionOrderId: workspace.value.record.name }, state: preserveListNavigationState(workspace.value.record.name, workspace.value.record.modified) })
@@ -188,6 +189,7 @@ async function runCommand(command, payload = {}) {
 	acting.value = command; error.value = ""
 	try {
 		const result = await executeProductionOrderCommand(source.name, command, payload, source.modified) || {}
+		planningDashboardStore.invalidate()
 		toast.add({ severity: "success", summary: productionOrderSuccess(command, label, result), life: 3500 })
 		if (result.deleted) { await router.replace({ name: props.listRouteName }); return true }
 		workspace.value = result

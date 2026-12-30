@@ -824,7 +824,6 @@ doc_events = {
 
 # JSON fields that store stock-dimension values by name (see yrp.stock.dimension_rename).
 stock_dimension_json_fields = {
-	"SD YRP GRN Deliverable": ["stock_dimensions"],
 	"SD YRP Lot Transfer Item": ["stock_dimensions"],
 	"SD YRP Finishing Plan Dispatch": ["finishing_items", "dispatch_colour_details"],
 	"YRP Goods Received Note": ["items_json"],

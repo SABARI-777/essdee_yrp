@@ -191,7 +191,7 @@ class TestWorkOrderReopen(IntegrationTestCase):
 		# Simulate GRN having consumed all 5 delivered units (stock_update = 5, 0 close write-off).
 		frappe.get_doc(
 			{
-				"doctype": "SD YRP GRN Deliverable",
+				"doctype": "YRP GRN Deliverable",
 				"parent": grn,
 				"parenttype": "YRP Goods Received Note",
 				"parentfield": "grn_deliverables",
@@ -224,7 +224,7 @@ class TestWorkOrderReopen(IntegrationTestCase):
 		# GRN consumed 2, close wrote off 3 -> stock_update = 5; cancel close SLE so 3 is missing.
 		frappe.get_doc(
 			{
-				"doctype": "SD YRP GRN Deliverable",
+				"doctype": "YRP GRN Deliverable",
 				"parent": grn,
 				"parenttype": "YRP Goods Received Note",
 				"parentfield": "grn_deliverables",

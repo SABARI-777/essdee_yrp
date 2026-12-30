@@ -1,5 +1,6 @@
 from unittest.mock import patch
 
+import erpnext
 import frappe
 from frappe.utils import getdate
 
@@ -55,6 +56,23 @@ class TestCuttingAllocation(TimeAndActionTestCase):
 			fixed_cutting_start_date="2026-12-01",
 		)
 		return self.save(self.second, cutting_type="Machine", cutting_priority=2, cutting_target=4000)
+
+	def remove_company_holiday_list(self):
+		frappe.db.set_value("Company", erpnext.get_default_company(), "default_holiday_list", None)
+
+	def test_first_settings_save_needs_no_holiday_list_without_cutting_rows(self):
+		"""Frappe saves every new Single once during install, before a site has a holiday list."""
+		self.remove_company_holiday_list()
+		frappe.db.delete("Singles", {"doctype": SETTINGS})
+		settings = frappe.new_doc(SETTINGS)
+		settings.flags.ignore_mandatory = settings.flags.ignore_validate = True
+		settings.save()
+		self.assertEqual(allocation.schedule_cutting_type("Machine"), [])
+
+	def test_planning_a_cutting_row_still_needs_the_company_holiday_list(self):
+		self.remove_company_holiday_list()
+		with self.assertRaisesRegex(frappe.ValidationError, "Default Holiday List"):
+			self.save(self.first, cutting_type="Machine", cutting_priority=1, cutting_target=4000)
 
 	def test_saving_chains_the_next_priority_from_the_previous_end(self):
 		self.allocate_two()

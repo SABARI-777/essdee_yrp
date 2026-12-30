@@ -66,6 +66,27 @@ export function getDependsOn(row) {
 	return Object.keys(row?.depends_on || {})
 }
 
+/** Keep the Add form's slot and dependency picks valid after rows change (e.g. a row is removed). */
+export function reconcileAddForm(rows, form) {
+	const slots = getInsertSlots(rows)
+	const hasSlot = slots.some((slot) => slot.value === form.after_action)
+	const afterAction = hasSlot ? form.after_action : (slots[0]?.value ?? null)
+	if (!hasSlot) {
+		return {
+			after_action: afterAction,
+			depends_on: afterAction ? [afterAction] : [],
+			required_by: [],
+		}
+	}
+	const validDependsOn = new Set(getDependsOnOptions(rows, afterAction))
+	const validRequiredBy = new Set(getRequiredByOptions(rows, afterAction))
+	return {
+		after_action: afterAction,
+		depends_on: (form.depends_on || []).filter((name) => validDependsOn.has(name)),
+		required_by: (form.required_by || []).filter((name) => validRequiredBy.has(name)),
+	}
+}
+
 /** An undated action may depend on any action above it. */
 export function getEditDependsOnOptions(rows, action) {
 	return rows.slice(0, Math.max(rows.findIndex((row) => row.action === action), 0)).map((row) => row.action)

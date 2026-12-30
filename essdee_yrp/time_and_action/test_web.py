@@ -8,12 +8,17 @@ from essdee_yrp.time_and_action.test_create import submitted_production_order
 from essdee_yrp.time_and_action.test_rules import DEPENDENCIES, STEPS, set_window
 from essdee_yrp.time_and_action.testing import (
 	TimeAndActionTestCase,
+	make_action,
 	make_lot,
 	make_master,
 	use_company_holidays,
 )
 from essdee_yrp.time_and_action.update import get_update_data
-from essdee_yrp.time_and_action.web import get_lot_time_and_action, get_open_time_and_actions
+from essdee_yrp.time_and_action.web import (
+	get_lot_time_and_action,
+	get_open_time_and_actions,
+	search_open_time_and_action_actions,
+)
 
 TIME_AND_ACTION = "SD YRP Time and Action"
 
@@ -64,6 +69,25 @@ class TestTimeAndActionWeb(TimeAndActionTestCase):
 	def test_completed_is_left_out(self):
 		frappe.db.set_value(TIME_AND_ACTION, self.name, "status", "Completed")
 		self.assertEqual(get_open_time_and_actions(lot=self.lot), [])
+
+	def test_search_open_actions_lists_only_actions_entered_in_open_time_and_actions(self):
+		unused_action = make_action("TA-TEST-UNUSED-ACTION")
+		doc = frappe.get_doc(TIME_AND_ACTION, self.name)
+		entered_actions = sorted({row.action for row in doc.details})
+
+		# Scoped to this lot: returns only the actions entered in this T&A, never unused SD YRP Actions
+		lot_options = search_open_time_and_action_actions(lot=self.lot)
+		self.assertEqual([opt["name"] for opt in lot_options], entered_actions)
+		self.assertNotIn(unused_action, [opt["name"] for opt in search_open_time_and_action_actions()])
+
+		# Case-insensitive substring search works
+		first_action = entered_actions[0]
+		filtered = search_open_time_and_action_actions(txt=first_action.lower(), lot=self.lot)
+		self.assertIn(first_action, [opt["name"] for opt in filtered])
+
+		# Once the T&A is Completed, its lot returns no open actions
+		frappe.db.set_value(TIME_AND_ACTION, self.name, "status", "Completed")
+		self.assertEqual(search_open_time_and_action_actions(lot=self.lot), [])
 
 	def test_lot_context(self):
 		context = get_lot_time_and_action(self.lot)

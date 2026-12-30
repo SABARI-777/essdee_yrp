@@ -102,7 +102,7 @@ def get_scope_production_orders(ppos, lots, categories=None):
 	return frappe.get_list(
 		PPO,
 		filters={"name": ["in", list({name for name in names if name})], **OPEN_PPO_FILTERS},
-		fields=["name", "delivery_date"],
+		fields=["name", "delivery_date", "production_detail"],
 		order_by="name asc",
 		limit_page_length=0,
 	)
@@ -182,7 +182,8 @@ def get_work_order_lot(row, summary):
 
 
 def get_lot_row(row, details, summary, processes):
-	ppo_quantity = flt(details[row["production_order"]]["lot_shares"].get(row["name"]), 3)
+	share = details[row["production_order"]]["lot_shares"].get(row["name"])
+	ppo_quantity = flt(share, 3) if share is not None else None
 	return {
 		"lot": row["name"],
 		"ppo": row["production_order"],
@@ -199,6 +200,6 @@ def get_lot_row(row, details, summary, processes):
 		"dispatch": summary["dispatch"],
 		"to_alternative": summary["to_alternative"],
 		"alternatives": summary["alternatives"],
-		"balance": ladder.get_balance(ppo_quantity, summary["dispatch"]),
+		"balance": ladder.get_balance(ppo_quantity, summary["dispatch"]) if ppo_quantity is not None else None,
 		"processes": processes.get_processes(row["name"]),
 	}
