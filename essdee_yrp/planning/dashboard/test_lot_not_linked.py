@@ -56,6 +56,11 @@ LINKED = {"PPO-1": {"L-1": "Open"}, "PPO-3": {"L-3/1": "Closed", "L-3/2": "Close
 PURCHASE_ORDERS = {"PPO-4": [{"name": "PO-1", "status": "To Receive"}, {"name": "PO-2", "status": "Draft"}]}
 
 
+def setUpModule():
+	"""Load the settings meta before tests replace `frappe.get_list`, which a cold meta cache needs."""
+	frappe.get_meta("SD YRP IPD Settings")
+
+
 class TestLotNotLinked(TestCase):
 	def get_rows(self):
 		orders = [
