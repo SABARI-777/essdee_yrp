@@ -9,7 +9,8 @@ import { emptyDashboardFilters } from "./dashboardRows.js"
  * Persists across route navigations for the lifetime of the browser tab so
  * returning to the Planning Dashboard does not re-query the backend. A full
  * page reload (Ctrl+Shift+R) resets module memory and loads fresh data; explicit
- * Refresh button clicks pass `{ force: true }`.
+ * Refresh button clicks pass `{ force: true }`, and PPO mutations call
+ * `invalidate()` to clear cached payloads while preserving active filters.
  */
 export function createPlanningDashboardStore({
 	fetchDashboard = getPlanningDashboard,
@@ -33,21 +34,33 @@ export function createPlanningDashboardStore({
 		if (!force && state.dashboard !== null) return state.dashboard
 		if (dashboardInFlight && !force) return dashboardInFlight
 
+		if (force) {
+			state.processStatus = null
+			state.processStatusLoading = false
+			state.processStatusError = ""
+			processStatusInFlight = null
+		}
+
 		state.dashboardLoading = true
 		state.dashboardError = ""
-		const request = Promise.resolve()
+		let request
+		request = Promise.resolve()
 			.then(() => fetchDashboard())
 			.then((payload) => {
-				state.dashboard = payload
+				if (dashboardInFlight === request) state.dashboard = payload
 				return payload
 			})
 			.catch((reason) => {
-				state.dashboardError = reason?.message || "Unable to load the Planning Dashboard."
+				if (dashboardInFlight === request) {
+					state.dashboardError = reason?.message || "Unable to load the Planning Dashboard."
+				}
 				throw reason
 			})
 			.finally(() => {
-				if (dashboardInFlight === request) dashboardInFlight = null
-				state.dashboardLoading = false
+				if (dashboardInFlight === request) {
+					dashboardInFlight = null
+					state.dashboardLoading = false
+				}
 			})
 
 		dashboardInFlight = request
@@ -66,22 +79,29 @@ export function createPlanningDashboardStore({
 
 		state.processStatusLoading = true
 		state.processStatusError = ""
-		const request = Promise.all([
+		let request
+		request = Promise.all([
 			force || state.dashboard === null ? fetchDashboard() : Promise.resolve(state.dashboard),
 			force || state.processStatus === null ? fetchProcessStatus() : Promise.resolve(state.processStatus),
 		])
 			.then(([dashboardData, statusData]) => {
-				state.dashboard = dashboardData
-				state.processStatus = statusData
+				if (processStatusInFlight === request) {
+					state.dashboard = dashboardData
+					state.processStatus = statusData
+				}
 				return { dashboard: dashboardData, status: statusData }
 			})
 			.catch((reason) => {
-				state.processStatusError = reason?.message || "Unable to load the Process Status."
+				if (processStatusInFlight === request) {
+					state.processStatusError = reason?.message || "Unable to load the Process Status."
+				}
 				throw reason
 			})
 			.finally(() => {
-				if (processStatusInFlight === request) processStatusInFlight = null
-				state.processStatusLoading = false
+				if (processStatusInFlight === request) {
+					processStatusInFlight = null
+					state.processStatusLoading = false
+				}
 			})
 
 		processStatusInFlight = request
@@ -90,6 +110,18 @@ export function createPlanningDashboardStore({
 		} catch {
 			return null
 		}
+	}
+
+	/** Clears cached Dashboard and Process Status payloads while keeping the user's active filters. */
+	function invalidate() {
+		dashboardInFlight = null
+		processStatusInFlight = null
+		state.dashboard = null
+		state.dashboardLoading = false
+		state.dashboardError = ""
+		state.processStatus = null
+		state.processStatusLoading = false
+		state.processStatusError = ""
 	}
 
 	function clearDashboardFilters() {
@@ -101,15 +133,8 @@ export function createPlanningDashboardStore({
 	}
 
 	function reset() {
-		dashboardInFlight = null
-		processStatusInFlight = null
-		state.dashboard = null
-		state.dashboardLoading = false
-		state.dashboardError = ""
+		invalidate()
 		Object.assign(state.dashboardFilters, emptyDashboardFilters())
-		state.processStatus = null
-		state.processStatusLoading = false
-		state.processStatusError = ""
 		Object.assign(state.processStatusFilters, emptyDashboardFilters())
 	}
 
@@ -117,6 +142,7 @@ export function createPlanningDashboardStore({
 		state,
 		loadDashboard,
 		loadProcessStatus,
+		invalidate,
 		clearDashboardFilters,
 		clearProcessStatusFilters,
 		reset,

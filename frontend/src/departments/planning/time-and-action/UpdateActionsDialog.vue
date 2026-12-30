@@ -90,8 +90,8 @@ import MultiSelectField from "../../../components/common/MultiSelectField.vue"
 import { formatDisplayDate } from "../../../utils/dateFormat.js"
 import { getImpact } from "./timeAndAction.js"
 import {
-	describeActionChanges, getDependsOn, getDependsOnOptions, getEditDependsOnOptions, getInsertSlots, getRequiredByOptions,
-	pruneEditsForRemove, setDependencyEdit, setLeadTimeEdit,
+	describeActionChanges, getDependsOn, getDependsOnOptions, getEditDependsOnOptions,
+	getInsertSlots, getRequiredByOptions, pruneEditsForRemove, reconcileAddForm, setDependencyEdit, setLeadTimeEdit,
 } from "./timeAndActionSteps.js"
 
 /** One dialog to add, remove and re-link T&A actions; the server previews every change and Confirm saves them together. */
@@ -151,6 +151,10 @@ function resetForm() {
 	form.depends_on = form.after_action ? [form.after_action] : []
 }
 
+function syncFormWithRows() {
+	Object.assign(form, reconcileAddForm(rows.value, form))
+}
+
 onBeforeUnmount(clearPreviewTimer)
 
 watch(() => form.action, async (action) => {
@@ -190,6 +194,7 @@ async function refresh(rawAdds = adds.value, rawRemoves = removes.value, rawEdit
 		removes.value = nextRemoves
 		edits.value = nextEdits
 		lastConfirmed = { adds: cloneList(nextAdds), removes: [...nextRemoves], edits: cloneList(nextEdits), preview: result }
+		syncFormWithRows()
 		return true
 	} catch (reason) {
 		if (request === previewRequest) {
@@ -197,6 +202,7 @@ async function refresh(rawAdds = adds.value, rawRemoves = removes.value, rawEdit
 			removes.value = [...lastConfirmed.removes]
 			edits.value = cloneList(lastConfirmed.edits)
 			preview.value = lastConfirmed.preview
+			syncFormWithRows()
 			error.value = reason?.message || "Unable to apply this change."
 		}
 		return false
@@ -271,6 +277,7 @@ function removeRow(action) {
 	} else if (!removes.value.includes(action)) {
 		removes.value = [...removes.value, action]
 	}
+	syncFormWithRows()
 	refresh(adds.value, removes.value, edits.value)
 }
 

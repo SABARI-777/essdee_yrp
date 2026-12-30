@@ -66,6 +66,7 @@ import { computed, ref } from "vue"
 import { getSplitLots, getUpdateData, splitTimeAndAction } from "../../../api/timeAndAction.js"
 import MultiSelectField from "../../../components/common/MultiSelectField.vue"
 import { formatDisplayDate } from "../../../utils/dateFormat.js"
+import { planningDashboardStore } from "../dashboard/dashboardStore.js"
 import { lotOptionLabel } from "./productionOrderTimeAndAction.js"
 import { getDatedActions, mergeLotOptions, setActualCopied, splitCopyNote } from "./splitTimeAndAction.js"
 
@@ -147,6 +148,7 @@ async function split() {
 	try {
 		createdLots.value = [...selected.value]
 		created.value = await splitTimeAndAction(props.timeAndAction, selected.value, skippedActions.value) || []
+		planningDashboardStore.invalidate()
 		emit("split", created.value)
 	} catch (reason) {
 		error.value = reason?.message || "Unable to split the T&A."

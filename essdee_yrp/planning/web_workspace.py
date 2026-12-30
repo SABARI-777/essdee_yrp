@@ -15,6 +15,7 @@ from essdee_yrp.planning.reports import (
 	process_pending,
 	size_wise_stock,
 	supplier_pending,
+	target_tracking,
 	work_in_progress,
 )
 from essdee_yrp.planning.reports.desk_adapters import can_run_desk_report
@@ -48,9 +49,14 @@ def _reports_section(sewing_sections, finishing_sections):
 		("colour_wise_diff", "Colour-wise Diff", colour_wise_diff),
 		("work_in_progress", "Work In Progress", work_in_progress),
 		("supplier_pending", "Supplier Pending Report", supplier_pending),
+		("target_tracking", "Target Tracking", target_tracking),
 	):
 		if report.can_view():
-			production[key] = {"label": _(label), "can_read": True}
+			entry = {"label": _(label), "can_read": True}
+			if key == "target_tracking":
+				entry["can_write"] = target_tracking.can_write()
+				entry["can_generate"] = target_tracking.can_generate()
+			production[key] = entry
 	if cutting_reports.get_report_permissions()["multi-ccr"]:
 		production["multi_ccr"] = {"label": _("Multi CCR"), "can_read": True}
 	if frappe.has_permission("YRP Production Order", "report"):

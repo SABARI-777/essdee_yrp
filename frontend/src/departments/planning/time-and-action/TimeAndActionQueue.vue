@@ -7,7 +7,7 @@
 		<div class="ta-queue__filters">
 			<LinkField v-model="lot" doctype="SD YRP Lot" label="Lot" :show-open-button="false" show-clear />
 			<LinkField v-model="item" doctype="Item" label="Item" :show-open-button="false" show-clear />
-			<LinkField v-model="action" doctype="SD YRP Action" label="Action" :allow-create="false" :show-open-button="false" show-clear />
+			<LinkField v-model="action" doctype="SD YRP Action" label="Action" :search-handler="searchActions" :allow-create="false" :show-open-button="false" show-clear />
 		</div>
 		<WorkspaceLoadError v-if="loadError" :message="loadError" :loading="loading" @retry="emit('retry')" />
 		<div v-else-if="rows.length" class="ta-queue__list" role="listbox" aria-label="Open Time and Actions">
@@ -30,6 +30,7 @@
 <script setup>
 import { computed } from "vue"
 
+import { searchOpenTimeAndActionActions } from "../../../api/timeAndAction.js"
 import LinkField from "../../../components/common/LinkField.vue"
 import WorkspaceLoadError from "../../../components/common/WorkspaceLoadError.vue"
 import { againstShortLabel, getRunningDelay } from "./timeAndAction.js"
@@ -47,6 +48,7 @@ const item = defineModel("item", { type: String, default: "" })
 const action = defineModel("action", { type: String, default: "" })
 
 const countLabel = computed(() => (props.loading && !props.rows.length ? "Loading…" : `${props.rows.length} open`))
+const searchActions = (txt = "") => searchOpenTimeAndActionActions(txt, { lot: lot.value, item: item.value })
 </script>
 
 <style scoped>

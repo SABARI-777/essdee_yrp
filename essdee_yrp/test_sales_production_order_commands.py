@@ -16,6 +16,7 @@ class FakeEditableProductionOrder:
 		self._values = {"status": "Draft", "production_order_details": [], "production_ordered_details": [], "__onload": {}, **values}
 		self.checked_permissions = []
 		self.saved = 0
+		self.saved_ignore_permissions = []
 		self.inserted = 0
 		self.cancelled = 0
 		self.meta = SimpleNamespace(fields=[], is_submittable=1, get_field=lambda _fieldname: None)
@@ -38,8 +39,9 @@ class FakeEditableProductionOrder:
 		if method != "onload":
 			raise AssertionError(f"Unexpected method {method}")
 
-	def save(self):
+	def save(self, ignore_permissions=False):
 		self.saved += 1
+		self.saved_ignore_permissions.append(bool(ignore_permissions))
 		return self
 
 	def insert(self):
@@ -302,6 +304,7 @@ class TestSalesProductionOrderCommands(TestCase):
 		self.assertEqual(doc.checked_permissions, ["write"])
 		self.assertEqual(doc.get("location"), "Chengapalli")
 		self.assertEqual(doc.saved, 1)
+		self.assertEqual(doc.saved_ignore_permissions, [True])
 		self.assertEqual(result["record"]["location"], "Chengapalli")
 
 		invalid_doc = FakeEditableProductionOrder(docstatus=1, status="Open", location="Tiruppur")
