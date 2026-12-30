@@ -3235,6 +3235,67 @@ class TestWorkEntryAPI(WorkEntryRoleMixin, FrappeTestCase):
 		self.assertEqual(entry_summary["qty_by_uom"], "40 Pcs")
 		self.assertEqual(entry_summary["row_count"], 2)
 
+	def test_search_work_entry_names_matches_parent_and_detail_fields_by_scope(self):
+		fin_doc = work_entry.save_work_entry(
+			{
+				"entry_type": "Manual",
+				"date": "2026-12-29",
+				"unit": "Unit - 1",
+				"employee": "EMP-SEARCH-FIN-1",
+				"employee_name": "KAVITHA FINISHING",
+				"details": [
+					{
+						"lot": self.lot1,
+						"item": self.item,
+						"operation": "Ironing",
+						"uom": "Pcs",
+						"qty": 10,
+						"rate": 2.0,
+					}
+				],
+			},
+			submit=0,
+			department_scope="finishing",
+		)
+		cut_doc = work_entry.save_work_entry(
+			{
+				"entry_type": "Cutting",
+				"date": "2026-12-29",
+				"unit": "Unit - 2",
+				"employee": "EMP-SEARCH-CUT-1",
+				"employee_name": "SELVAM CUTTING",
+				"details": [
+					{
+						"lot": self.lot2,
+						"item": self.item2,
+						"operation": "Cutting",
+						"cutter": "SELVAM",
+						"employee": "EMP-SEARCH-CUT-1",
+						"employee_name": "SELVAM CUTTING",
+						"uom": "Pcs",
+						"qty": 12,
+						"rate": 1.5,
+					}
+				],
+			},
+			submit=0,
+			department_scope="cutting",
+		)
+
+		# Finishing scope matches entry ID, employee name, employee ID, unit, lot, item — never leaks Cutting
+		for query in (fin_doc["name"], "KAVITHA", "EMP-SEARCH-FIN-1", "Unit - 1", self.lot1, self.item):
+			hits = work_entry.search_work_entry_names(query, department_scope="finishing")
+			self.assertIn(fin_doc["name"], hits, f"Expected finishing match for query={query!r}")
+			self.assertNotIn(cut_doc["name"], hits)
+
+		# Cutting scope matches cutting entry and never leaks Finishing
+		for query in (cut_doc["name"], "SELVAM", "EMP-SEARCH-CUT-1", self.lot2, self.item2):
+			hits = work_entry.search_work_entry_names(query, department_scope="cutting")
+			self.assertIn(cut_doc["name"], hits, f"Expected cutting match for query={query!r}")
+			self.assertNotIn(fin_doc["name"], hits)
+
+		self.assertEqual(work_entry.search_work_entry_names("NO_SUCH_XYZ_999", department_scope="finishing"), [])
+
 	def test_generate_rates_fetch_apply_expire_and_allow_on_submit_update(self):
 		cut_date = "2031-10-10"
 		fin_date = "2031-10-11"

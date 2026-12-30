@@ -24,6 +24,8 @@
 				:filters="baseFilters"
 				:excluded-filter-fields="excludedFilterFields"
 				:quick-filter-fields="quickFilterFields"
+				:quick-filter-search-handlers="quickFilterSearchHandlers"
+				:search-resolver="resolveSearch"
 				:default-columns="defaultColumns"
 				:extra-fields="extraFields"
 				:extra-columns="extraColumns"
@@ -141,6 +143,8 @@ import {
 	getPrintEntries,
 	getWorkEntryContext,
 	getWorkEntryListSummaries,
+	searchWorkEntryNames,
+	searchWorkEntryReportEmployees,
 } from "./workEntryApi.js"
 import {
 	formatCurrency,
@@ -184,6 +188,9 @@ const canCreateEntries = computed(() => Boolean(context.value?.can_create_entrie
 const baseFilters = computed(() => [["entry_type", "=", isCuttingScope.value ? "Cutting" : "Manual"]])
 const excludedFilterFields = ["entry_type"]
 const quickFilterFields = ["date", "employee", "unit"]
+const quickFilterSearchHandlers = {
+	employee: (txt = "") => searchWorkEntryReportEmployees(txt, props.departmentScope, 25),
+}
 const defaultColumns = ["date", "employee", "total_qty", "total_amount", "status"]
 const extraFields = ["employee_name", "entry_type", "unit", "advance"]
 const extraColumns = computed(() => (
@@ -246,6 +253,11 @@ function entryQtyDisplay(row) {
 	const summary = rowSummary(row?.name)
 	if (summary?.qty_by_uom && summary.qty_by_uom !== "0") return summary.qty_by_uom
 	return formatQty(row?.total_qty)
+}
+
+async function resolveSearch(query) {
+	const names = await searchWorkEntryNames(query, props.departmentScope)
+	return names.length ? [["name", "in", names]] : [["name", "=", "__no_match__"]]
 }
 
 function filterByParent(fieldname, value) {

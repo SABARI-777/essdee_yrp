@@ -52,10 +52,11 @@
   {
    "default": "Unit - 2",
    "fieldname": "unit",
-   "fieldtype": "Data",
+   "fieldtype": "Select",
    "in_list_view": 1,
    "in_standard_filter": 1,
    "label": "Unit",
+   "options": "Unit - 1\nUnit - 2",
    "search_index": 1
   },
   {

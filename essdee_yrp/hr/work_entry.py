@@ -2606,6 +2606,54 @@ def list_work_entries(
 
 
 @frappe.whitelist()
+def search_work_entry_names(txt="", department_scope="") -> list[str]:
+	"""Return matching SD YRP Work Entry names for list search across ID, employee, unit, lot, item, operation, and remarks."""
+	scope = _check_scope_access(department_scope, WORK_ENTRY_DOCTYPE, "read")
+	query = str(txt or "").strip()
+	if not query:
+		return []
+	like = f"%{query}%"
+	entry_type_filter = "Cutting" if scope == "cutting" else ("Manual" if scope == "finishing" else "")
+	params: dict = {"like": like}
+	type_clause = ""
+	if entry_type_filter:
+		type_clause = "AND we.entry_type = %(entry_type)s"
+		params["entry_type"] = entry_type_filter
+
+	rows = frappe.db.sql(
+		f"""
+		SELECT DISTINCT we.name
+		FROM `tabSD YRP Work Entry` we
+		LEFT JOIN `tabSD YRP Work Entry Detail` d
+			ON d.parent = we.name AND d.parenttype = 'SD YRP Work Entry'
+		LEFT JOIN `tabItem` it
+			ON it.name = d.item
+		WHERE 1=1
+			{type_clause}
+			AND (
+				we.name LIKE %(like)s
+				OR we.employee LIKE %(like)s
+				OR we.employee_name LIKE %(like)s
+				OR we.unit LIKE %(like)s
+				OR we.remarks LIKE %(like)s
+				OR d.lot LIKE %(like)s
+				OR d.item LIKE %(like)s
+				OR it.item_name LIKE %(like)s
+				OR d.operation LIKE %(like)s
+				OR d.cutter LIKE %(like)s
+				OR d.employee LIKE %(like)s
+				OR d.employee_name LIKE %(like)s
+			)
+		ORDER BY we.date DESC, we.modified DESC
+		LIMIT 500
+		""",
+		params,
+		pluck="name",
+	)
+	return list(rows or [])
+
+
+@frappe.whitelist()
 def get_work_entry_list_summaries(names, department_scope="") -> dict:
 	"""Return child-table lot, item, operation, and UOM-qty summaries for loaded Work Entry list rows."""
 	_check_scope_access(department_scope, WORK_ENTRY_DOCTYPE, "read")

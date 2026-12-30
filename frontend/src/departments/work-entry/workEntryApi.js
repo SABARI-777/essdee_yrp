@@ -140,6 +140,13 @@ export function getWorkEntryListSummaries(names, departmentScope = "") {
 	return callRead(`${WORK_ENTRY}.get_work_entry_list_summaries`, payload)
 }
 
+export async function searchWorkEntryNames(txt = "", departmentScope = "") {
+	const payload = { txt }
+	if (departmentScope) payload.department_scope = departmentScope
+	const rows = await callRead(`${WORK_ENTRY}.search_work_entry_names`, payload)
+	return Array.isArray(rows) ? rows : []
+}
+
 export function getWorkEntry(name, departmentScope = "") {
 	const payload = { name }
 	if (departmentScope) payload.department_scope = departmentScope

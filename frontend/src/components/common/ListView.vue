@@ -574,6 +574,10 @@ const props = defineProps({
 	excludedFilterFields: { type: Array, default: () => [] },
 	/** Fieldnames shown as quick filters even when the DocType does not mark them In Standard Filter. */
 	quickFilterFields: { type: Array, default: () => [] },
+	/** Optional custom search handlers keyed by quick-filter fieldname (renders a searchable picker). */
+	quickFilterSearchHandlers: { type: Object, default: () => ({}) },
+	/** Optional async search resolver `(query) => Promise<FilterTuple[]>` replacing the default `name like` filter. */
+	searchResolver: { type: Function, default: null },
 	defaultOrderBy: { type: String, default: "modified desc" },
 	defaultColumns: { type: Array, default: () => [] },
 	extraFields: { type: Array, default: () => [] },
@@ -744,7 +748,11 @@ const standardFilterFields = computed(() => {
 	return listStandardFilterFields(fields, {
 		statusField: effectiveStatusField.value === props.statusField ? props.statusField : "",
 		statusOptions: props.statusOptions,
-	}).map(templateItemFilterField)
+	}).map((field) => {
+		const mapped = templateItemFilterField(field)
+		const handler = props.quickFilterSearchHandlers?.[mapped.fieldname]
+		return typeof handler === "function" ? { ...mapped, searchHandler: handler } : mapped
+	})
 })
 
 const hasActiveQuery = computed(
@@ -917,7 +925,15 @@ const itemFilterFields = computed(() => [...filterFields.value, ...standardFilte
 	.flatMap(field => field.doctype === props.doctype ? [field, { ...field, doctype: "" }] : [field]))
 
 async function resolveItemFilters(filters) {
-	const items = templateItemFilterItems(filters, itemFilterFields.value)
+	let resolved = filters
+	const query = appliedSearch.value.trim()
+	if (query && typeof props.searchResolver === "function") {
+		const extra = await props.searchResolver(query)
+		if (Array.isArray(extra) && extra.length) {
+			resolved = [...resolved, ...extra]
+		}
+	}
+	const items = templateItemFilterItems(resolved, itemFilterFields.value)
 	const missing = items.filter(item => !Object.hasOwn(variantsByItem, item) && !pendingItemFilters.has(item))
 	if (missing.length) {
 		const request = getItemFilterValues(missing)
@@ -926,7 +942,7 @@ async function resolveItemFilters(filters) {
 		missing.forEach(item => pendingItemFilters.set(item, request))
 	}
 	await Promise.all(items.map(item => pendingItemFilters.get(item)))
-	return expandTemplateItemFilters(filters, itemFilterFields.value, variantsByItem)
+	return expandTemplateItemFilters(resolved, itemFilterFields.value, variantsByItem)
 }
 
 const fetchFields = computed(() => {
@@ -1059,7 +1075,7 @@ function allFilters({ expand = true, includeBase = true } = {}) {
 	) {
 		filters.push(...listStatusFilters(effectiveStatusField.value, effectiveStatusOptions.value, activeStatus.value))
 	}
-	if (appliedSearch.value.trim()) {
+	if (appliedSearch.value.trim() && typeof props.searchResolver !== "function") {
 		filters.push(["name", "like", `%${appliedSearch.value.trim()}%`])
 	}
 	return expand ? expandTemplateItemFilters(filters, itemFilterFields.value, variantsByItem) : filters
@@ -1132,7 +1148,9 @@ async function loadStatusCounts(existingSequence = loadSequence, { background = 
 		...advancedFilters.value,
 		...quickFilterTuples({ excludeStatus: true }),
 	]
-	if (appliedSearch.value.trim()) rawFilters.push(["name", "like", `%${appliedSearch.value.trim()}%`])
+	if (appliedSearch.value.trim() && typeof props.searchResolver !== "function") {
+		rawFilters.push(["name", "like", `%${appliedSearch.value.trim()}%`])
+	}
 	try {
 		const filters = await resolveItemFilters(rawFilters)
 		if (existingSequence !== loadSequence) return
