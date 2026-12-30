@@ -305,7 +305,10 @@ class TestPpoTimeAndActionSummary(TestCase):
 		frappe.db.rollback()
 
 	def test_summaries_pick_last_completed_and_first_pending_action_and_skip_cancelled(self):
-		with patch.object(production_orders, "get_dashboard_ta_resc_date_action", return_value="DISPATCH"):
+		with (
+			patch.object(production_orders, "today", return_value="2026-12-01"),
+			patch.object(production_orders, "get_dashboard_ta_resc_date_action", return_value="DISPATCH"),
+		):
 			summaries = production_orders.get_ppo_time_and_action_summaries(
 				[
 					f"{TA_PREFIX}PPO-ONTIME",
@@ -325,6 +328,7 @@ class TestPpoTimeAndActionSummary(TestCase):
 				"expected_delivery": "2027-02-02",
 				"expected_action": "DISPATCH",
 				"next_action": "DISPATCH",
+				"delay_days": 0,
 				"last_action": "FILE RECEIPT",
 				"last_rescheduled_date": "2026-12-15",
 				"last_actual_date": "2026-12-16",

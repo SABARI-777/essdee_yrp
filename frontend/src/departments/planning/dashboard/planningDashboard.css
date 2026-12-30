@@ -127,6 +127,7 @@ th[aria-sort="ascending"] .pd-sort i, th[aria-sort="descending"] .pd-sort i { co
 .pd-dash-table .pd-sort { display: inline-flex; align-items: center; gap: 4px; }
 .pd-dash-table .pd-sort i { margin-left: 0; }
 .pd-dash-table .pd-sub { margin-top: 2px; line-height: 1.25; }
+.pd-dash-table .pd-sub.is-late { color: var(--pd-red); }
 .pd-dash-table .pd-ellipsis-cell { max-width: 140px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pd-dash-table tbody tr:nth-child(even) td { background: var(--erp-surface-soft); }
 .pd-dash-table tbody tr:hover td { background: var(--erp-surface-hover); }

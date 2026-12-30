@@ -570,10 +570,11 @@ class TestSetPieces(TestCase):
 			),
 		):
 			details = production_orders.get_ppo_details(
-				[{"name": "PPO-SET-1", "delivery_date": "2027-01-15", "production_detail": "IPD-SET-1"}],
+				[{"name": "PPO-SET-1", "delivery_date": "2027-01-15", "posting_date": "2026-12-01", "production_detail": "IPD-SET-1"}],
 				[lot_row],
 				{"LOT-SET-1": 1000.0},
 			)
+		self.assertEqual(details["PPO-SET-1"]["posting_date"], "2026-12-01")
 		self.assertEqual(details["PPO-SET-1"]["pieces"], 1000.0)
 		self.assertEqual(details["PPO-SET-1"]["pieces_per_box"], 10.0)
 		self.assertEqual(details["PPO-SET-1"]["lot_shares"], {"LOT-SET-1": 1000.0})

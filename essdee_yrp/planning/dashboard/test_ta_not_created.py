@@ -1,9 +1,11 @@
+from datetime import date
 from unittest import TestCase
 from unittest.mock import MagicMock, patch
 
 import frappe
 
 from essdee_yrp.planning.dashboard import dashboard, ladder, production_orders
+from essdee_yrp.time_and_action.holidays import HolidayCalendar
 
 PREFIX = "_TEST-PDTA-"
 
@@ -79,6 +81,45 @@ class TestGetTimeAndActions(TestCase):
 				production_orders.get_time_and_action_summaries(production_orders.PPO, [None, ""]), {}
 			)
 		sql.assert_not_called()
+
+
+class TestDelayDays(TestCase):
+	"""Monday 28-12-2026 as today; Sunday 27-12-2026 is a Company holiday."""
+
+	def get_delay_days(self, *rows):
+		def calendar(*days):
+			return HolidayCalendar(frozenset(map(date.fromisoformat, days)), date(2026, 1, 1), date(2027, 12, 31))
+
+		pending = {f"TA-{index}": row for index, row in enumerate(rows, 1)}
+		with (
+			patch.object(production_orders, "today", return_value="2026-12-28"),
+			patch.object(production_orders, "get_company_holidays", return_value=calendar("2026-12-27")),
+			patch.object(
+				production_orders,
+				"get_work_station_calendars",
+				return_value={"WS-1": calendar("2026-12-25", "2026-12-27")},
+			),
+		):
+			return production_orders.get_delay_days(pending)
+
+	def test_overdue_step_counts_working_days(self):
+		self.assertEqual(self.get_delay_days({"rescheduled_date": date(2026, 12, 24)}), {"TA-1": 3})
+
+	def test_work_station_leave_days_win_over_company_holidays(self):
+		row = {"rescheduled_date": date(2026, 12, 24), "work_station": "WS-1"}
+		self.assertEqual(self.get_delay_days(row), {"TA-1": 2})
+
+	def test_step_due_today_or_later_is_not_late(self):
+		self.assertEqual(
+			self.get_delay_days({"rescheduled_date": date(2026, 12, 28)}, {"rescheduled_date": date(2027, 1, 5)}),
+			{"TA-1": 0, "TA-2": 0},
+		)
+
+	def test_planned_date_is_used_without_a_rescheduled_date(self):
+		self.assertEqual(
+			self.get_delay_days({"rescheduled_date": None, "date": date(2026, 12, 26)}, {"rescheduled_date": None}),
+			{"TA-1": 1},
+		)
 
 
 class TestTaNotCreatedClassification(TestCase):

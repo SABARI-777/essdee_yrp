@@ -28,6 +28,7 @@
 							<RouterLink custom v-slot="{ href }" :to="ppoRoute(row)">
 								<a :href="href" class="pd-link" data-ppo-link @click="onPpoClick($event, row)">{{ row.ppo }}</a>
 							</RouterLink>
+							<small v-if="ppos[row.ppo]?.posting_date" class="pd-sub" data-ppo-posting-date>{{ formatDisplayDate(ppos[row.ppo].posting_date) }}</small>
 						</td>
 						<td v-if="!hideLotColumn" :class="isGrouped || hasPurchaseOrders(row) ? 'pd-lots-cell' : 'pd-lot-cell'">
 							<template v-if="isGrouped">
@@ -151,6 +152,7 @@
 						<td data-col="ta_status" :title="taTitle(row)">
 							<span v-if="taStatus(row)" class="pd-status" :class="`pd-status--${taStatusTone(taStatus(row))}`" :data-ta-status="taStatus(row)">{{ taStatus(row) }}</span>
 							<span v-else class="pd-muted">—</span>
+							<small v-if="taDelayText(row)" class="pd-sub" :class="{ 'is-late': row.ta_delay_days > 0 }" data-ta-delay>{{ taDelayText(row) }}</small>
 						</td>
 					</tr>
 					<tr v-if="shown.hasMore" ref="sentinel" class="pd-more-row"><td :colspan="columns.length + 1">Loading more {{ unit }}s…</td></tr>
@@ -188,7 +190,7 @@ import { copyCsv } from "./copyCsv.js"
 import { formatDisplayDate } from "../../../utils/dateFormat.js"
 import { formatQuantity, plural } from "./dashboardFormat.js"
 import { printDashboardTable } from "./dashboardPrint.js"
-import { LOTS_CLOSED, LOT_NOT_LINKED, LOT_NOT_LINKED_PO_CREATED, MATERIAL_RECEIVED, NO_DC_GRN_STATUSES, PO_CREATED, SUMMED_FIELDS, dashboardCsv, dashboardTableMode, groupDashboardRows, isPpoOnlyRow, isProcessTotalsFilter, rowDrill, shouldDrillPpoClick, showBalanceColumn, showCuttingDatesColumn, showPreviousStageColumn, sortDashboardRows, taStatusTone, visibleProcessUom } from "./dashboardRows.js"
+import { LOTS_CLOSED, LOT_NOT_LINKED, LOT_NOT_LINKED_PO_CREATED, MATERIAL_RECEIVED, NO_DC_GRN_STATUSES, PO_CREATED, SUMMED_FIELDS, dashboardCsv, dashboardTableMode, groupDashboardRows, isPpoOnlyRow, isProcessTotalsFilter, rowDrill, shouldDrillPpoClick, showBalanceColumn, showCuttingDatesColumn, showPreviousStageColumn, sortDashboardRows, taDelayText, taStatusTone, visibleProcessUom } from "./dashboardRows.js"
 import { useRowWindow } from "./rowWindow.js"
 
 /** Flat lot table (or one row per PPO) with sorting, rows loading as it scrolls, and Copy CSV. */

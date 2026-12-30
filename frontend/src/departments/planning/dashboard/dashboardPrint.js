@@ -1,7 +1,7 @@
 import { escapeHtml } from "../../../components/reports/printElement.js"
 import { formatDisplayDate } from "../../../utils/dateFormat.js"
 import { formatQuantity, plural } from "./dashboardFormat.js"
-import { LOTS_CLOSED, isPpoOnlyRow, visibleProcessUom } from "./dashboardRows.js"
+import { LOTS_CLOSED, isPpoOnlyRow, taDelayText, visibleProcessUom } from "./dashboardRows.js"
 
 const MANDATORY_PRINT_COLUMN_ORDER = ["ppo", "lot", "item"]
 const MANDATORY_PRINT_COLUMNS = new Set(MANDATORY_PRINT_COLUMN_ORDER)
@@ -624,7 +624,7 @@ export function formatPrintCell(row, key, { ppos = {}, tableMode = "default", is
 		case "ppo":
 			return {
 				lines: [row.ppo || "—"],
-				sub: "",
+				sub: ppoInfo.posting_date ? formatDisplayDate(ppoInfo.posting_date) : "",
 				isNowrap: true,
 				isStrong: true,
 			}
@@ -731,7 +731,7 @@ export function formatPrintCell(row, key, { ppos = {}, tableMode = "default", is
 			return text ? { lines: [text], isNowrap: true } : { lines: ["—"], isMuted: true }
 		}
 		case "ta_status":
-			return row.ta_status ? { lines: [row.ta_status] } : { lines: ["—"], isMuted: true }
+			return row.ta_status ? { lines: [row.ta_status], sub: taDelayText(row) } : { lines: ["—"], isMuted: true }
 		default:
 			return { lines: [row[key] == null || row[key] === "" ? "—" : String(row[key])], isMuted: row[key] == null || row[key] === "" }
 	}

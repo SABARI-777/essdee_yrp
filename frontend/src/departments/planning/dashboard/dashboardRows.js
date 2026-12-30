@@ -56,6 +56,13 @@ export function taStatusTone(status) {
 	return TA_STATUS_TONE[status] || "blue"
 }
 
+/** Delay of the next pending T&A action in working days; "" when there is no pending action. */
+export function taDelayText(row) {
+	if (row.ta_delay_days == null) return ""
+	const days = Number(row.ta_delay_days)
+	return days > 0 ? `${days} working ${days === 1 ? "day" : "days"} late` : "On time"
+}
+
 const UNLINKED_PPO_STATUSES = new Set([LOT_NOT_LINKED, LOT_NOT_LINKED_PO_CREATED])
 const BALANCE_STATUSES = new Set(["Packing in progress", "Dispatched"])
 
@@ -390,6 +397,7 @@ export function groupDashboardRows(rows) {
 			delivery: behind?.delivery || lots[0]?.delivery || null,
 			ta_name: taRow?.ta_name || null,
 			ta_status: taRow?.ta_status || null,
+			ta_delay_days: taRow?.ta_delay_days ?? null,
 			ta_last_action: taRow?.ta_last_action || null,
 			ta_last_rescheduled_date: taRow?.ta_last_rescheduled_date || null,
 			ta_last_actual_date: taRow?.ta_last_actual_date || null,

@@ -2,11 +2,14 @@ from collections import defaultdict
 
 import frappe
 from frappe.model.db_query import DatabaseQuery
-from frappe.utils import cint, flt
+from frappe.utils import cint, flt, getdate, today
 
+from essdee_yrp.leave_allocation.holidays import get_work_station_calendars
 from essdee_yrp.planning.dashboard import ladder
 from essdee_yrp.planning.dashboard.set_quantities import get_order_set_parts_counts, get_set_ipd_info
 from essdee_yrp.planning.reports.production_quantities import child_rows
+from essdee_yrp.time_and_action.holidays import get_company_holidays
+from essdee_yrp.time_and_action.schedule import get_working_day_diff
 
 PPO = "YRP Production Order"
 LOT = "SD YRP Lot"
@@ -524,10 +527,10 @@ def get_dashboard_ta_resc_date_action():
 
 
 def get_time_and_action_summaries(against, against_ids, target_action=None):
-	"""{against_id: {name, status, expected_delivery, expected_action, next_action, last_action, last_rescheduled_date, last_actual_date}} for non-cancelled T&As.
+	"""{against_id: {name, status, expected_delivery, expected_action, next_action, delay_days, last_action, last_rescheduled_date, last_actual_date}} for non-cancelled T&As.
 
 	Prefers an In Progress T&A over Completed/Frozen, then the newest creation. `next_action` is the first detail row (by idx)
-	without an `actual_date`. `last_action` is the last detail row (by idx) with an `actual_date`, along with its
+	without an `actual_date`; `delay_days` is how many working days it is overdue. `last_action` is the last detail row (by idx) with an `actual_date`, along with its
 	`rescheduled_date` and `actual_date`. `expected_delivery` is the `rescheduled_date` (falling back to `date` when null)
 	of the configured T&A action (defaults to DISPATCH).
 	"""
@@ -557,9 +560,9 @@ def get_time_and_action_summaries(against, against_ids, target_action=None):
 		return {}
 	chosen = {ta["against_id"]: ta for ta in tas}
 	details = frappe.db.sql(
-		"""select parent, action, date, rescheduled_date, actual_date, last_completed_rn, next_pending_rn, resc_action_rn
+		"""select parent, action, work_station, date, rescheduled_date, actual_date, last_completed_rn, next_pending_rn, resc_action_rn
 		from (
-			select parent, action, date, rescheduled_date, actual_date,
+			select parent, action, work_station, date, rescheduled_date, actual_date,
 				case when actual_date is not null then
 					row_number() over (
 						partition by parent, case when actual_date is not null then 1 else 0 end
@@ -599,6 +602,7 @@ def get_time_and_action_summaries(against, against_ids, target_action=None):
 			next_pending_by_parent[detail["parent"]] = detail
 		if detail.get("resc_action_rn") == 1:
 			resc_action_row_by_parent[detail["parent"]] = detail
+	delay_days = get_delay_days(next_pending_by_parent)
 	result = {}
 	for target_id, ta in chosen.items():
 		last_completed = last_completed_by_parent.get(ta["name"])
@@ -615,6 +619,7 @@ def get_time_and_action_summaries(against, against_ids, target_action=None):
 			"expected_delivery": get_iso_date(expected_delivery),
 			"expected_action": resc_action_row["action"] if resc_action_row else None,
 			"next_action": next_pending["action"] if next_pending else None,
+			"delay_days": delay_days.get(ta["name"]),
 			"last_action": last_completed["action"] if last_completed else None,
 			"last_rescheduled_date": get_iso_date(last_completed.get("rescheduled_date"))
 			if last_completed
@@ -622,6 +627,26 @@ def get_time_and_action_summaries(against, against_ids, target_action=None):
 			"last_actual_date": get_iso_date(last_completed.get("actual_date")) if last_completed else None,
 		}
 	return result
+
+
+def get_delay_days(next_pending_by_parent):
+	"""{T&A: working days its next pending action is past its rescheduled date, 0 when it is not}."""
+	current = getdate(today())
+	due_dates = {
+		name: getdate(row.get("rescheduled_date") or row.get("date"))
+		for name, row in next_pending_by_parent.items()
+		if row.get("rescheduled_date") or row.get("date")
+	}
+	delay_days = dict.fromkeys(due_dates, 0)
+	overdue = {name: due for name, due in due_dates.items() if due < current}
+	if not overdue:
+		return delay_days
+	holidays = get_company_holidays()
+	calendars = get_work_station_calendars(next_pending_by_parent[name].get("work_station") for name in overdue)
+	for name, due in overdue.items():
+		calendar = calendars.get(next_pending_by_parent[name].get("work_station"), holidays)
+		delay_days[name] = max(-get_working_day_diff(due, current, calendar), 0)
+	return delay_days
 
 
 def get_ppo_time_and_action_summaries(production_orders, target_action=None):
@@ -953,7 +978,7 @@ def enrich_lot_packing_combos(lots):
 
 
 def get_ppo_details(production_orders, lots, lot_quantities):
-	"""{PPO: {delivery, item, item_name, boxes, pieces_per_box, pieces, conversion, lot_shares}}; `production_orders` are PPO rows.
+	"""{PPO: {delivery, posting_date, item, item_name, boxes, pieces_per_box, pieces, conversion, lot_shares}}; `production_orders` are PPO rows.
 
 	`lot_quantities` holds each lot's component pieces; every PPO's pieces are split over its open lots.
 	"""
@@ -970,6 +995,7 @@ def get_ppo_details(production_orders, lots, lot_quantities):
 		qty_info = get_ppo_quantity(items[name]["boxes"], by_ppo[name], lot_quantities, ordered_boxes[name])
 		result[name] = {
 			"delivery": get_iso_date(row.get("delivery_date")),
+			"posting_date": get_iso_date(row.get("posting_date")),
 			"location": row.get("location") or None,
 			**items[name],
 			**qty_info,
@@ -992,6 +1018,7 @@ def get_ppo_details(production_orders, lots, lot_quantities):
 			)
 			result[name] = {
 				"delivery": get_iso_date(row.get("delivery_date")),
+				"posting_date": get_iso_date(row.get("posting_date")),
 				"location": row.get("location") or None,
 				**items[name],
 				**qty_info,

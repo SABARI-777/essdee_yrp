@@ -47,10 +47,11 @@ def get_ta_status(ta_summary, delivery=None):
 
 
 def get_ppo_ta_fields(ta_summary, delivery):
-	"""T&A status, last completed action, its rescheduled/actual dates and expected delivery for a PPO-only row."""
+	"""T&A status and its delay, last completed action, its rescheduled/actual dates and expected delivery for a PPO-only row."""
 	return {
 		"ta_name": ta_summary["name"] if ta_summary else None,
 		"ta_status": get_ta_status(ta_summary, delivery),
+		"ta_delay_days": ta_summary.get("delay_days") if ta_summary else None,
 		"ta_last_action": ta_summary["last_action"] if ta_summary else None,
 		"ta_last_rescheduled_date": ta_summary["last_rescheduled_date"] if ta_summary else None,
 		"ta_last_actual_date": ta_summary["last_actual_date"] if ta_summary else None,
