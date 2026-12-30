@@ -554,7 +554,7 @@ import { formatDisplayByFieldtype } from "../../utils/dateFormat.js"
 import { formatFullDateTime, prettyDate } from "../../utils/prettyDate.js"
 import { listStatusTone } from "../../utils/statusTone.js"
 import { listStandardFilterFields, listStatusFilters } from "./listStatusFilters.js"
-import { clickFilterValue, isClickFilterColumn, replaceEqualityFilter } from "./listClickFilters.js"
+import { clickFilterValue, isClickFilterColumn, replaceEqualityFilter, replaceFieldFilter } from "./listClickFilters.js"
 import { dateRangeFilters, dateRangeValue } from "./listDateRangeFilters.js"
 import { equalityFilterDefaults, stageNewDocumentDefaults } from "../../utils/newDocumentDefaults.js"
 import { listQueryFingerprint, listScrollStateKey, readListScrollState, saveListScrollState } from "./listScrollState.js"
@@ -1641,12 +1641,13 @@ function canClickFilter(column, row) {
 	)
 }
 
-/** Desk's click-to-filter: the clicked value becomes `field = value`, replacing that field's equality filter. */
-function cellValueClicked(event, column, row) {
-	if (!canClickFilter(column, row)) return
-	event.stopPropagation()
-	const fieldname = column.fieldname
-	const value = clickFilterValue(column, row[fieldname])
+/** Applies a click-to-filter rule on either a parent field (quick filter / status tab / advanced) or a child-table / operator filter. */
+function applyFieldFilter(fieldname, value, { doctype = props.doctype, operator = "=" } = {}) {
+	if (!metadataReady.value || !fieldname || !hasFilterValue(value)) return
+	const targetDoctype = doctype || props.doctype
+	if (targetDoctype !== props.doctype || operator !== "=") {
+		return filtersApplied(replaceFieldFilter(advancedFilters.value, props.doctype, fieldname, value, { doctype: targetDoctype, operator }))
+	}
 	if (fieldname === effectiveStatusField.value && statusTabs.value.length) return selectStatus(String(value))
 	const advanced = replaceEqualityFilter(advancedFilters.value, props.doctype, fieldname, value)
 	const standardField = standardFilterFields.value.find((field) => field.fieldname === fieldname)
@@ -1657,6 +1658,13 @@ function cellValueClicked(event, column, row) {
 		emit("update:advancedFilters", cloneFilters(remaining))
 	}
 	applyQuickFilter(fieldname, standardField.fieldtype === "Date" ? dateRangeValue(value) : value)
+}
+
+/** Desk's click-to-filter: the clicked value becomes `field = value`, replacing that field's equality filter. */
+function cellValueClicked(event, column, row) {
+	if (!canClickFilter(column, row)) return
+	event.stopPropagation()
+	applyFieldFilter(column.fieldname, clickFilterValue(column, row[column.fieldname]))
 }
 
 function applyQuickFilter(fieldname, value) {
@@ -1809,7 +1817,7 @@ onBeforeUnmount(() => {
 	if (quickFilterTimer) clearTimeout(quickFilterTimer)
 })
 
-defineExpose({ refresh, clearSelection })
+defineExpose({ refresh, clearSelection, applyFieldFilter })
 </script>
 
 <style scoped>

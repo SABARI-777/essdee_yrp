@@ -166,17 +166,34 @@
 				<!-- Grouped Cutting Wage Table Card -->
 				<section class="erp-card we-rows-card">
 					<header class="erp-section-header we-rows-card__header">
-						<h2>Cutting Rows</h2>
-						<span v-if="appliedDate" class="we-src-note">
-							YRP Daily Production · {{ formatDdmmyyyy(appliedDate) }} · Creates one entry per employee on submit
-						</span>
+						<div class="we-rows-card__title-group">
+							<h2>Cutting Rows</h2>
+							<span v-if="appliedDate" class="we-src-note">
+								YRP Daily Production · {{ formatDdmmyyyy(appliedDate) }} · Creates one entry per employee on submit
+							</span>
+						</div>
+						<Button
+							label="Add Row"
+							icon="pi pi-plus"
+							size="small"
+							outlined
+							:disabled="busy || fetching"
+							@click="openAddRowDialog"
+						/>
 					</header>
 
-					<div v-if="!appliedDate" class="we-empty-wrap">
+					<Message v-if="deletedRowNotice" severity="info" :closable="false" class="we-undo-banner">
+						<div class="we-undo-row">
+							<span>{{ deletedRowNotice }}</span>
+							<Button label="Undo" size="small" text @click="undoRemoveRow" />
+						</div>
+					</Message>
+
+					<div v-if="!appliedDate && !rows.length" class="we-empty-wrap">
 						<div class="erp-empty-state">
 							<span class="erp-empty-state__icon"><i class="pi pi-download" aria-hidden="true" /></span>
 							<strong>No data fetched yet</strong>
-							<span>Select a date and click <strong>Fetch from YRP</strong>. Submitting creates one submitted entry per employee.</span>
+							<span>Select a date and click <strong>Fetch from YRP</strong> or click <strong>Add Row</strong>. Submitting creates one submitted entry per employee.</span>
 						</div>
 					</div>
 
@@ -184,7 +201,7 @@
 						<div class="erp-empty-state">
 							<span class="erp-empty-state__icon"><i class="pi pi-inbox" aria-hidden="true" /></span>
 							<strong>No piece-rate cutting production on {{ formatDdmmyyyy(appliedDate) }}</strong>
-							<span>Select another date or change Cutting Location above.</span>
+							<span>Select another date, change Cutting Location above, or click <strong>Add Row</strong>.</span>
 						</div>
 					</div>
 
@@ -200,11 +217,12 @@
 									<th class="we-r">Qty</th>
 									<th class="we-r">Rate (₹)</th>
 									<th class="we-r">Amount (₹)</th>
+									<th class="we-col-act" aria-label="Actions" />
 								</tr>
 							</thead>
 							<tbody>
 								<template v-for="group in grouped.groups" :key="group.cutter">
-									<tr v-for="(item, idx) in group.items" :key="`${group.cutter}-${item.lot}-${item.item}-${idx}`">
+									<tr v-for="(item, idx) in group.items" :key="`${group.cutter}-${item.lot}-${item.item}-${item._idx}`">
 										<td>
 											<template v-if="idx === 0">
 												<strong v-if="group.linked" class="we-emp-id">{{ group.employee }}</strong>
@@ -258,24 +276,29 @@
 												<Tag severity="warn" value="Pending approval" />
 											</template>
 											<template v-else-if="item.rateRecord?.status === 'Expired'">
-												<span class="we-rate-inline">
-													<Tag severity="secondary" value="Expired" />
-													<Button label="Request rate" size="small" outlined @click="openRequestRate(item)" />
-												</span>
+												<Tag severity="secondary" value="Expired" />
 											</template>
 											<template v-else-if="item.rateRecord?.status === 'Rejected'">
-												<span class="we-rate-inline">
-													<Tag severity="danger" value="Rejected" />
-													<Button label="Request again" size="small" outlined @click="openRequestRate(item)" />
-												</span>
+												<Tag severity="danger" value="Rejected" />
 											</template>
-											<template v-else>
-												<Button label="Request rate" size="small" outlined @click="openRequestRate(item)" />
-											</template>
+											<span v-else class="we-dash">—</span>
 										</td>
 										<td class="we-r we-num">
 											<strong v-if="item.amount !== null">{{ formatCurrency(item.amount) }}</strong>
 											<span v-else class="we-dash">—</span>
+										</td>
+										<td class="we-col-act">
+											<Button
+												icon="pi pi-trash"
+												severity="danger"
+												text
+												rounded
+												size="small"
+												title="Remove row"
+												:aria-label="`Remove ${item.item || 'row'}`"
+												:disabled="busy"
+												@click="requestRemoveRow(item._idx)"
+											/>
 										</td>
 									</tr>
 									<tr class="we-subtotal-row">
@@ -285,6 +308,7 @@
 										<td class="we-r we-num">{{ group.qtyByUom }}</td>
 										<td />
 										<td class="we-r we-num">{{ formatCurrency(group.amountSum) }}</td>
+										<td />
 									</tr>
 								</template>
 							</tbody>
@@ -298,6 +322,7 @@
 									<td class="we-r we-num">{{ grouped.grandQtyByUom }}</td>
 									<td />
 									<td class="we-r we-num">{{ formatCurrency(grouped.grandAmount) }}</td>
+									<td />
 								</tr>
 							</tfoot>
 						</table>
@@ -314,17 +339,90 @@
 			</div>
 		</section>
 
-		<!-- Inline Request Rate Modal (Locked Item + Operation='Cutting') -->
-		<WorkEntryRateDialog
-			v-model:visible="rateDialogVisible"
-			mode="request"
-			:record="rateDialogRecord"
-			:prefill="rateDialogPrefill"
-			:locked="true"
-			:context="context"
-			department-scope="cutting"
-			@saved="onRateSaved"
-		/>
+		<!-- Add Cutting Row Modal -->
+		<Dialog
+			v-model:visible="addRowVisible"
+			header="Add Cutting Row"
+			modal
+			class="erp-dialog--md"
+		>
+			<div class="we-add-row-form">
+				<Message v-if="addRowError" severity="error" :closable="false">{{ addRowError }}</Message>
+				<div class="we-form-field">
+					<label class="erp-field-label" for="we-cut-add-cutter">
+						Cutter / Employee <span class="erp-required-mark" aria-hidden="true">*</span>
+					</label>
+					<Select
+						input-id="we-cut-add-cutter"
+						v-model="addRowForm.cutter"
+						:options="cutterSelectOptions"
+						option-label="label"
+						option-value="value"
+						filter
+						placeholder="Select piece-rate cutter"
+						fluid
+					/>
+				</div>
+				<div class="we-add-row-grid">
+					<div class="we-form-field">
+						<label class="erp-field-label" for="we-cut-add-lot">Lot</label>
+						<LinkField
+							input-id="we-cut-add-lot"
+							v-model="addRowForm.lot"
+							doctype="SD YRP Lot"
+							:search-handler="searchLots"
+							:show-open-button="false"
+							:allow-create="false"
+							placeholder="Search lot…"
+							show-clear
+						/>
+					</div>
+					<div class="we-form-field">
+						<label class="erp-field-label" for="we-cut-add-item">
+							Item <span class="erp-required-mark" aria-hidden="true">*</span>
+						</label>
+						<LinkField
+							input-id="we-cut-add-item"
+							v-model="addRowForm.item"
+							doctype="Item"
+							:search-handler="searchItems"
+							:show-open-button="false"
+							:allow-create="false"
+							placeholder="Search item…"
+							show-clear
+						/>
+					</div>
+				</div>
+				<div class="we-add-row-grid">
+					<div class="we-form-field">
+						<label class="erp-field-label" for="we-cut-add-uom">UOM</label>
+						<Select
+							input-id="we-cut-add-uom"
+							v-model="addRowForm.uom"
+							:options="cuttingUomList"
+							fluid
+						/>
+					</div>
+					<div class="we-form-field">
+						<label class="erp-field-label" for="we-cut-add-qty">
+							Qty (Pcs) <span class="erp-required-mark" aria-hidden="true">*</span>
+						</label>
+						<InputText
+							id="we-cut-add-qty"
+							v-model="addRowForm.qty"
+							inputmode="decimal"
+							placeholder="0"
+							fluid
+							@keyup.enter="confirmAddRow"
+						/>
+					</div>
+				</div>
+			</div>
+			<template #footer>
+				<Button label="Cancel" severity="secondary" text @click="addRowVisible = false" />
+				<Button label="Add Row" icon="pi pi-plus" @click="confirmAddRow" />
+			</template>
+		</Dialog>
 
 		<!-- Simple Confirm Modal -->
 		<WorkEntryConfirmDialog
@@ -343,6 +441,8 @@
 import "./workEntry.css"
 
 import Button from "primevue/button"
+import Dialog from "primevue/dialog"
+import InputText from "primevue/inputtext"
 import Message from "primevue/message"
 import Select from "primevue/select"
 import Tag from "primevue/tag"
@@ -352,6 +452,7 @@ import { useRoute, useRouter } from "vue-router"
 
 import DepartmentPage from "../../components/DepartmentPage.vue"
 import DateField from "../../components/common/DateField.vue"
+import LinkField from "../../components/common/LinkField.vue"
 import DocumentNameCopy from "../../components/common/DocumentNameCopy.vue"
 import ListPageSkeleton from "../../components/common/ListPageSkeleton.vue"
 import WorkspaceLoadError from "../../components/common/WorkspaceLoadError.vue"
@@ -360,15 +461,16 @@ import DocumentStatusBadge from "../../components/documents/DocumentStatusBadge.
 import DocumentStepButtons from "../../components/navigation/DocumentStepButtons.vue"
 import InlinePageNavigation from "../../components/navigation/InlinePageNavigation.vue"
 import WorkEntryConfirmDialog from "./WorkEntryConfirmDialog.vue"
-import WorkEntryRateDialog from "./WorkEntryRateDialog.vue"
 import {
 	bulkDeleteWorkEntries,
 	fetchCuttingProduction,
 	getRateMap,
 	getWorkEntry,
 	getWorkEntryContext,
+	listPieceRateCutters,
 	listWorkEntries,
 	saveWorkEntry,
+	searchLocalLink,
 	submitCuttingBatch,
 } from "./workEntryApi.js"
 import {
@@ -442,9 +544,45 @@ const showErrors = ref(false)
 const triedAction = ref("save")
 const serverErrors = ref([])
 
-const rateDialogVisible = ref(false)
-const rateDialogRecord = ref(null)
-const rateDialogPrefill = ref(null)
+const pieceRateCutters = ref([])
+const addRowVisible = ref(false)
+const addRowError = ref("")
+const addRowForm = ref({ cutter: "", lot: "", item: "", uom: "Pcs", qty: "" })
+const deletedRowNotice = ref("")
+const undoDeletedRow = ref(null)
+let deleteNoticeTimer = null
+
+function clearDeleteNoticeTimer() {
+	if (deleteNoticeTimer) {
+		clearTimeout(deleteNoticeTimer)
+		deleteNoticeTimer = null
+	}
+}
+
+const cutterSelectOptions = computed(() => {
+	const map = new Map()
+	for (const c of pieceRateCutters.value || []) {
+		if (!c?.cutter) continue
+		map.set(c.cutter, {
+			value: c.cutter,
+			cutter: c.cutter,
+			employee: c.employee || "",
+			employee_name: c.employee_name || c.cutter,
+			label: c.employee ? `${c.employee_name || c.cutter} (${c.employee}) · ${c.cutter}` : c.cutter,
+		})
+	}
+	for (const r of rows.value || []) {
+		if (!r?.cutter || map.has(r.cutter)) continue
+		map.set(r.cutter, {
+			value: r.cutter,
+			cutter: r.cutter,
+			employee: r.employee || "",
+			employee_name: r.employee_name || r.cutter,
+			label: r.employee ? `${r.employee_name || r.cutter} (${r.employee}) · ${r.cutter}` : r.cutter,
+		})
+	}
+	return [...map.values()]
+})
 
 const confirmVisible = ref(false)
 const confirmState = ref({
@@ -536,7 +674,6 @@ const checkIssues = computed(() => {
 		base.push("No piece-rate cutting production on this date.")
 	}
 	const submitOnly = [
-		...grouped.value.missingRates.map((m) => `${m}.`),
 		...grouped.value.unlinkedCutters.map((c) => `Map cutter ${c} to an employee in SD YRP Cutter.`),
 	]
 	return { base, submitOnly }
@@ -645,28 +782,106 @@ function onRowUomChange(rowIndex, nextUom) {
 	}
 }
 
-function openRequestRate(item) {
-	const selectedUom = String(item.uom || "Pcs").trim() || "Pcs"
-	const rec = lookupRate(rateMap.value, item.item, "Cutting", selectedUom)
-	rateDialogRecord.value = rec
-	rateDialogPrefill.value = {
-		item: item.item,
-		operation: "Cutting",
-		uom: selectedUom,
-	}
-	rateDialogVisible.value = true
+async function searchLots(txt = "") {
+	const hits = await searchLocalLink("SD YRP Lot", txt, 20)
+	return (hits || []).map((h) => ({ value: h.name, label: h.label || h.name, description: h.description || "" }))
 }
 
-async function onRateSaved({ message }) {
-	try {
-		const res = await getRateMap("cutting")
-		rateMap.value = res?.by_key || res?.map || {}
-	} catch { /* ignore */ }
-	toast.add({
-		severity: "success",
-		summary: message || "Rate request sent",
-		life: 4000,
+async function searchItems(txt = "") {
+	const hits = await searchLocalLink("Item", txt, 20)
+	return (hits || []).map((h) => ({ value: h.name, label: h.label || h.name, description: h.description || "" }))
+}
+
+function openAddRowDialog() {
+	addRowError.value = ""
+	addRowForm.value = {
+		cutter: cutterSelectOptions.value[0]?.value || "",
+		lot: "",
+		item: "",
+		uom: "Pcs",
+		qty: "",
+	}
+	addRowVisible.value = true
+}
+
+function confirmAddRow() {
+	const selectedCutter = cutterSelectOptions.value.find((c) => c.value === addRowForm.value.cutter)
+	const item = String(addRowForm.value.item || "").trim()
+	const qty = round2(toNumber(addRowForm.value.qty))
+	if (!selectedCutter) {
+		addRowError.value = "Select a piece-rate cutter."
+		return
+	}
+	if (!item) {
+		addRowError.value = "Select an item."
+		return
+	}
+	if (qty <= 0) {
+		addRowError.value = "Enter a quantity greater than 0."
+		return
+	}
+	if (!appliedDate.value && date.value) {
+		appliedDate.value = date.value
+	}
+	rows.value.push({
+		operation: "Cutting",
+		cutter: selectedCutter.cutter,
+		employee: selectedCutter.employee,
+		employee_name: cleanEmpName(selectedCutter.employee_name || "", selectedCutter.employee),
+		lot: String(addRowForm.value.lot || "").trim(),
+		production_detail: "",
+		item,
+		item_name: item,
+		uom: addRowForm.value.uom || "Pcs",
+		uomExplicit: true,
+		qty,
+		laysheets: [],
+		rate_info: null,
 	})
+	clearDeleteNoticeTimer()
+	deletedRowNotice.value = ""
+	undoDeletedRow.value = null
+	dirty.value = true
+	addRowVisible.value = false
+}
+
+function requestRemoveRow(rowIndex) {
+	if (rowIndex < 0 || rowIndex >= rows.value.length || busy.value) return
+	const target = rows.value[rowIndex]
+	const label = [target?.item, target?.lot].filter(Boolean).join(" · ") || "this row"
+	confirmState.value = {
+		action: "remove-row",
+		rowIndex,
+		title: "Remove row?",
+		message: `Remove ${label}?`,
+		confirmLabel: "Remove",
+		severity: "danger",
+	}
+	confirmVisible.value = true
+}
+
+function removeRow(rowIndex) {
+	if (rowIndex < 0 || rowIndex >= rows.value.length) return
+	const [removed] = rows.value.splice(rowIndex, 1)
+	undoDeletedRow.value = { index: rowIndex, row: removed }
+	deletedRowNotice.value = "Row removed."
+	clearDeleteNoticeTimer()
+	deleteNoticeTimer = setTimeout(() => {
+		deleteNoticeTimer = null
+		deletedRowNotice.value = ""
+		undoDeletedRow.value = null
+	}, 4000)
+	dirty.value = true
+}
+
+function undoRemoveRow() {
+	if (!undoDeletedRow.value) return
+	const { index, row } = undoDeletedRow.value
+	rows.value.splice(Math.min(index, rows.value.length), 0, row)
+	clearDeleteNoticeTimer()
+	undoDeletedRow.value = null
+	deletedRowNotice.value = ""
+	dirty.value = true
 }
 
 async function saveDraft() {
@@ -764,6 +979,12 @@ function openConfirm(action) {
 async function executeConfirm() {
 	const action = confirmState.value.action
 	if (!action || busy.value) return
+	if (action === "remove-row") {
+		const idx = confirmState.value.rowIndex
+		confirmVisible.value = false
+		removeRow(idx)
+		return
+	}
 	busy.value = true
 	activeAction.value = action
 	serverErrors.value = []
@@ -813,20 +1034,21 @@ async function init() {
 	const seq = ++initSeq
 	fetchSeq++
 	fetching.value = false
-	rateDialogVisible.value = false
 	confirmVisible.value = false
 	initializing.value = true
 	initError.value = ""
 	try {
 		const draftId = route.query.draft ? String(route.query.draft) : ""
-		const [ctx, ratesRes, doc] = await Promise.all([
+		const [ctx, ratesRes, doc, cuttersRes] = await Promise.all([
 			getWorkEntryContext("cutting"),
 			getRateMap("cutting").catch(() => ({ map: {} })),
 			draftId ? getWorkEntry(draftId, "cutting") : Promise.resolve(null),
+			listPieceRateCutters().catch(() => []),
 		])
 		if (seq !== initSeq) return
 		context.value = ctx || {}
 		rateMap.value = ratesRes?.by_key || ratesRes?.map || {}
+		pieceRateCutters.value = Array.isArray(cuttersRes) ? cuttersRes : []
 		unit.value = ctx?.default_unit || "Unit - 2"
 
 		if (draftId) {
@@ -892,6 +1114,7 @@ onMounted(() => {
 onBeforeUnmount(() => {
 	initSeq++
 	fetchSeq++
+	clearDeleteNoticeTimer()
 })
 </script>
 
@@ -1201,6 +1424,49 @@ onBeforeUnmount(() => {
 	justify-content: flex-end;
 	gap: 6px;
 	flex-wrap: wrap;
+}
+
+.we-rows-card__header {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 12px;
+	flex-wrap: wrap;
+}
+
+.we-rows-card__title-group {
+	display: flex;
+	align-items: baseline;
+	gap: 10px;
+	flex-wrap: wrap;
+}
+
+.we-col-act {
+	width: 44px;
+	text-align: center;
+}
+
+.we-undo-banner {
+	margin: 10px 14px 0;
+}
+
+.we-undo-row {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 12px;
+	width: 100%;
+}
+
+.we-add-row-form {
+	display: grid;
+	gap: 12px;
+}
+
+.we-add-row-grid {
+	display: grid;
+	grid-template-columns: repeat(2, minmax(0, 1fr));
+	gap: 12px;
 }
 
 @media (max-width: 1080px) {
