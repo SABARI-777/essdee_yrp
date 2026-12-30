@@ -8,6 +8,7 @@
 			<div class="report-filter-grid"><slot name="filters" /></div>
 			<div class="report-shell__commands erp-command-bar">
 				<Button
+					v-if="!hideGenerate"
 					type="submit"
 					:label="generateLabel"
 					icon="pi pi-play"
@@ -67,7 +68,7 @@
 				<div>
 					<i class="pi pi-sliders-h" aria-hidden="true" />
 					<strong>Set the report filters</strong>
-					<span>No report data is requested until you choose {{ generateLabel }}.</span>
+					<span>{{ hideGenerate ? "Select valid filters above to view the report." : `No report data is requested until you choose ${generateLabel}.` }}</span>
 				</div>
 			</div>
 			<div v-else-if="!hasResults" class="erp-empty-state report-shell__empty">
@@ -122,6 +123,7 @@ const props = defineProps({
 	keepResultsWhileLoading: { type: Boolean, default: false },
 	generateDisabled: { type: Boolean, default: false },
 	generateLabel: { type: String, default: "Generate" },
+	hideGenerate: { type: Boolean, default: false },
 	statusOnly: { type: Boolean, default: false },
 	emptyTitle: { type: String, default: "No matching records" },
 	emptyDescription: { type: String, default: "Try a different date, location, item, lot, or status." },

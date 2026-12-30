@@ -14,6 +14,14 @@ export function getOpenTimeAndActions(filters) {
 	})
 }
 
+export function searchOpenTimeAndActionActions(txt = "", filters = {}) {
+	return callRead(`${WEB}.search_open_time_and_action_actions`, {
+		txt: txt || null,
+		lot: filters.lot || null,
+		item: filters.item || null,
+	})
+}
+
 export function getTimeAndActionSheet(filters) {
 	return callMethod(`${SHEET}.get_time_and_action_sheet`, {
 		masters: JSON.stringify(filters.masters || []), status: filters.status || null, search: filters.search || null, season: filters.season || null,

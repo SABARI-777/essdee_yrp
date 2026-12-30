@@ -7,6 +7,21 @@ frappe.ui.form.on("SD YRP MRP Settings", {
 			},
 		}));
 	},
+
+	refresh(frm) {
+		frappe.call({
+			method: "essdee_yrp.essdee_yrp.doctype.sd_yrp_mrp_settings.sd_yrp_mrp_settings.get_ta_action_options",
+			callback(r) {
+				const actions = Array.isArray(r.message) ? [...r.message] : [];
+				const current = (frm.doc.ta_rescheduled_date_action || "").trim();
+				if (current && !actions.includes(current)) {
+					actions.push(current);
+				}
+				frm.set_df_property("ta_rescheduled_date_action", "options", ["", ...actions]);
+				frm.refresh_field("ta_rescheduled_date_action");
+			},
+		});
+	},
 });
 
 frappe.ui.form.on("SD YRP Supplier Preference", {

@@ -25,11 +25,9 @@
 					<tr v-for="(row, index) in shown.rows" :key="rowKey(row)" :class="{ 'is-dispatched': row.status === 'Dispatched', 'is-unlinked': isUnlinked(row) }" :data-row="rowKey(row)">
 						<td class="pd-number pd-muted">{{ index + 1 }}</td>
 						<td>
-							<RouterLink v-if="hasPurchaseOrders(row)" class="pd-link" :to="ppoRoute(row)" data-ppo-link>{{ row.ppo }}</RouterLink>
-							<RouterLink v-else custom v-slot="{ href }" :to="ppoRoute(row)">
+							<RouterLink custom v-slot="{ href }" :to="ppoRoute(row)">
 								<a :href="href" class="pd-link" data-ppo-link @click="onPpoClick($event, row)">{{ row.ppo }}</a>
 							</RouterLink>
-							<small v-if="hasPurchaseOrders(row) && ppoOnly(row).posting_date" class="pd-sub" data-posting-date>Posting Date {{ formatDisplayDate(ppoOnly(row).posting_date) }}</small>
 						</td>
 						<td v-if="!hideLotColumn" :class="isGrouped || hasPurchaseOrders(row) ? 'pd-lots-cell' : 'pd-lot-cell'">
 							<template v-if="isGrouped">
@@ -63,30 +61,24 @@
 							<span v-else class="pd-muted">—</span>
 						</td>
 						<td v-if="isPpoOnlyView" class="pd-number" data-col="ppo_qty">
-							<template v-if="ppoPieces(row) != null">{{ formatQuantity(ppoPieces(row)) }}<small class="pd-sub">pcs</small></template>
-							<template v-else-if="boxes(row)">{{ formatQuantity(boxes(row)) }}<small class="pd-sub">boxes</small></template>
+							<template v-if="ppoPieces(row) != null">{{ formatQuantity(ppoPieces(row)) }}<small class="pd-sub">Pcs</small></template>
 							<span v-else class="pd-muted">—</span>
 						</td>
 						<td v-else-if="isUnlinkedNoQty(row)" class="pd-number" data-col="ppo_qty">
-							<template v-if="ppoPieces(row) != null">{{ formatQuantity(ppoPieces(row)) }} / —<small class="pd-sub">pcs</small></template>
-							<template v-else-if="boxes(row)">{{ formatQuantity(boxes(row)) }} / —<small class="pd-sub">boxes</small></template>
+							<template v-if="ppoPieces(row) != null">{{ formatQuantity(ppoPieces(row)) }} / —<small class="pd-sub">Pcs</small></template>
 							<span v-else class="pd-muted">—</span>
 						</td>
 						<td v-else class="pd-number" data-col="ppo_qty">
 							<template v-if="row.ppo_qty != null">{{ formatQuantity(row.ppo_qty) }}</template>
-							<template v-else-if="boxes(row)">{{ formatQuantity(boxes(row)) }} boxes</template>
 							<span v-else class="pd-muted">—</span>
-							/ {{ formatQuantity(row.qty) }}<small v-if="row.is_set" class="pd-sub" data-set>sets</small>
+							/ {{ formatQuantity(row.qty) }}<small class="pd-sub">Pcs</small>
 						</td>
 						<td class="pd-date" data-col="delivery">
 							<template v-if="row.delivery">{{ formatDisplayDate(row.delivery) }}</template>
 							<span v-else class="pd-muted">—</span>
 						</td>
 						<td class="pd-date" data-col="ta_expected_delivery">
-							<template v-if="row.ta_expected_delivery">
-								{{ formatDisplayDate(row.ta_expected_delivery) }}
-								<small v-if="row.ta_expected_action" class="pd-sub" data-ta-expected-action>{{ row.ta_expected_action }}</small>
-							</template>
+							<template v-if="row.ta_expected_delivery">{{ formatDisplayDate(row.ta_expected_delivery) }}</template>
 							<span v-else class="pd-muted">—</span>
 						</td>
 						<template v-if="isPpoOnlyView" />
@@ -105,12 +97,18 @@
 							</td>
 						</template>
 						<template v-else-if="isStageView">
-							<td v-if="showProcessTotals" class="pd-number" data-col="process_delivered">{{ formatQuantity(row.process_delivered, row.process_delivered_uom === "Kg") }}<small v-if="row.process_delivered && row.process_delivered_uom" class="pd-sub">{{ row.process_delivered_uom }}</small></td>
-							<td v-if="showProcessTotals" class="pd-number" data-col="process_received">{{ formatQuantity(row.process_received, row.process_received_uom === "Kg") }}<small v-if="row.process_received && row.process_received_uom" class="pd-sub">{{ row.process_received_uom }}</small></td>
-							<td v-if="showCut" class="pd-number" data-col="cut">{{ formatQuantity(row.cut) }}</td>
-							<td v-if="showStitch" class="pd-number" data-col="stitch">{{ formatQuantity(row.stitch) }}</td>
-							<td v-if="showPacked" class="pd-number" data-col="dispatch">{{ formatQuantity(row.packed) }} / {{ formatQuantity(row.dispatch) }}<small v-if="row.to_alternative" class="pd-sub" data-to-alternative>+{{ formatQuantity(row.to_alternative) }} to alternative</small></td>
-							<td v-if="showBalance" class="pd-number" :class="{ 'is-negative': row.balance < 0 }" data-col="balance">{{ row.balance == null ? "—" : formatQuantity(row.balance) }}</td>
+							<td v-if="showProcessTotals" class="pd-number" data-col="process_delivered">
+								<template v-if="row.process_delivered != null">{{ formatQuantity(row.process_delivered, row.process_delivered_uom === "Kg") }}<small v-if="visibleProcessUom(row.process_delivered_uom)" class="pd-sub">{{ visibleProcessUom(row.process_delivered_uom) }}</small></template>
+								<span v-else class="pd-muted" title="Mixed units across grouped lots">—</span>
+							</td>
+							<td v-if="showProcessTotals" class="pd-number" data-col="process_received">
+								<template v-if="row.process_received != null">{{ formatQuantity(row.process_received, row.process_received_uom === "Kg") }}<small v-if="visibleProcessUom(row.process_received_uom)" class="pd-sub">{{ visibleProcessUom(row.process_received_uom) }}</small></template>
+								<span v-else class="pd-muted" title="Mixed units across grouped lots">—</span>
+							</td>
+							<td v-if="showCut" class="pd-number" data-col="cut">{{ formatQuantity(row.cut) }}<small class="pd-sub">Pcs</small></td>
+							<td v-if="showStitch" class="pd-number" data-col="stitch">{{ formatQuantity(row.stitch) }}<small class="pd-sub">Pcs</small></td>
+							<td v-if="showPacked" class="pd-number" data-col="dispatch">{{ formatQuantity(row.packed) }} / {{ formatQuantity(row.dispatch) }}<small class="pd-sub">Pcs</small><small v-if="row.to_alternative" class="pd-sub" data-to-alternative>+{{ formatQuantity(row.to_alternative) }} to alternative</small></td>
+							<td v-if="showBalance" class="pd-number" :class="{ 'is-negative': row.balance < 0 }" data-col="balance"><template v-if="row.balance != null">{{ formatQuantity(row.balance) }}<small class="pd-sub">Pcs</small></template><span v-else class="pd-muted">—</span></td>
 							<td v-if="showCuttingDates" class="pd-date" data-col="cutting_start_date">
 								<template v-if="row.cutting_start_date">{{ formatDisplayDate(row.cutting_start_date) }}</template>
 								<span v-else class="pd-muted">—</span>
@@ -137,12 +135,18 @@
 							<td v-if="showBalance" class="pd-number" data-col="balance"><span class="pd-muted">—</span></td>
 						</template>
 						<template v-else>
-							<td v-if="showProcessTotals" class="pd-number" data-col="process_delivered">{{ formatQuantity(row.process_delivered, row.process_delivered_uom === "Kg") }}<small v-if="row.process_delivered && row.process_delivered_uom" class="pd-sub">{{ row.process_delivered_uom }}</small></td>
-							<td v-if="showProcessTotals" class="pd-number" data-col="process_received">{{ formatQuantity(row.process_received, row.process_received_uom === "Kg") }}<small v-if="row.process_received && row.process_received_uom" class="pd-sub">{{ row.process_received_uom }}</small></td>
-							<td class="pd-number" data-col="cut">{{ formatQuantity(row.cut) }}</td>
-							<td class="pd-number" data-col="stitch">{{ formatQuantity(row.stitch) }}</td>
-							<td class="pd-number" data-col="dispatch">{{ formatQuantity(row.packed) }} / {{ formatQuantity(row.dispatch) }}<small v-if="row.to_alternative" class="pd-sub" data-to-alternative>+{{ formatQuantity(row.to_alternative) }} to alternative</small></td>
-							<td v-if="showBalance" class="pd-number" :class="{ 'is-negative': row.balance < 0 }" data-col="balance">{{ row.balance == null ? "—" : formatQuantity(row.balance) }}</td>
+							<td v-if="showProcessTotals" class="pd-number" data-col="process_delivered">
+								<template v-if="row.process_delivered != null">{{ formatQuantity(row.process_delivered, row.process_delivered_uom === "Kg") }}<small v-if="visibleProcessUom(row.process_delivered_uom)" class="pd-sub">{{ visibleProcessUom(row.process_delivered_uom) }}</small></template>
+								<span v-else class="pd-muted" title="Mixed units across grouped lots">—</span>
+							</td>
+							<td v-if="showProcessTotals" class="pd-number" data-col="process_received">
+								<template v-if="row.process_received != null">{{ formatQuantity(row.process_received, row.process_received_uom === "Kg") }}<small v-if="visibleProcessUom(row.process_received_uom)" class="pd-sub">{{ visibleProcessUom(row.process_received_uom) }}</small></template>
+								<span v-else class="pd-muted" title="Mixed units across grouped lots">—</span>
+							</td>
+							<td class="pd-number" data-col="cut">{{ formatQuantity(row.cut) }}<small class="pd-sub">Pcs</small></td>
+							<td class="pd-number" data-col="stitch">{{ formatQuantity(row.stitch) }}<small class="pd-sub">Pcs</small></td>
+							<td class="pd-number" data-col="dispatch">{{ formatQuantity(row.packed) }} / {{ formatQuantity(row.dispatch) }}<small class="pd-sub">Pcs</small><small v-if="row.to_alternative" class="pd-sub" data-to-alternative>+{{ formatQuantity(row.to_alternative) }} to alternative</small></td>
+							<td v-if="showBalance" class="pd-number" :class="{ 'is-negative': row.balance < 0 }" data-col="balance"><template v-if="row.balance != null">{{ formatQuantity(row.balance) }}<small class="pd-sub">Pcs</small></template><span v-else class="pd-muted">—</span></td>
 						</template>
 						<td data-col="ta_status" :title="taTitle(row)">
 							<span v-if="taStatus(row)" class="pd-status" :class="`pd-status--${taStatusTone(taStatus(row))}`" :data-ta-status="taStatus(row)">{{ taStatus(row) }}</span>
@@ -184,7 +188,7 @@ import { copyCsv } from "./copyCsv.js"
 import { formatDisplayDate } from "../../../utils/dateFormat.js"
 import { formatQuantity, plural } from "./dashboardFormat.js"
 import { printDashboardTable } from "./dashboardPrint.js"
-import { LOTS_CLOSED, LOT_NOT_LINKED, LOT_NOT_LINKED_PO_CREATED, MATERIAL_RECEIVED, NO_DC_GRN_STATUSES, PO_CREATED, SUMMED_FIELDS, dashboardCsv, dashboardTableMode, groupDashboardRows, isPpoOnlyRow, isProcessTotalsFilter, rowDrill, shouldDrillPpoClick, showBalanceColumn, showCuttingDatesColumn, showPreviousStageColumn, sortDashboardRows, taStatusTone } from "./dashboardRows.js"
+import { LOTS_CLOSED, LOT_NOT_LINKED, LOT_NOT_LINKED_PO_CREATED, MATERIAL_RECEIVED, NO_DC_GRN_STATUSES, PO_CREATED, SUMMED_FIELDS, dashboardCsv, dashboardTableMode, groupDashboardRows, isPpoOnlyRow, isProcessTotalsFilter, rowDrill, shouldDrillPpoClick, showBalanceColumn, showCuttingDatesColumn, showPreviousStageColumn, sortDashboardRows, taStatusTone, visibleProcessUom } from "./dashboardRows.js"
 import { useRowWindow } from "./rowWindow.js"
 
 /** Flat lot table (or one row per PPO) with sorting, rows loading as it scrolls, and Copy CSV. */
@@ -222,10 +226,10 @@ const PPO_LOT_QTY_COLUMN = {
 	key: "ppo_qty",
 	label: "PPO/Lot Qty",
 	isNumber: true,
-	title: "PPO Qty (lot's share of its PPO's pieces) / Lot Qty (lot order pieces); set items count sets",
+	title: "PPO Qty (lot's share of its PPO's pieces) / Lot Qty (lot order pieces)",
 }
 const DEFAULT_PROGRESS_FIELDS = ["cut", "stitch", "dispatch"]
-const CUT_COLUMN = { key: "cut", label: "Cut", isNumber: true, title: "Pieces received from Cutting Work Orders; a set item counts complete sets (the fewest of its parts per colour and size)" }
+const CUT_COLUMN = { key: "cut", label: "Cut", isNumber: true, title: "Pieces received from Cutting Work Orders" }
 const STITCH_COLUMN = { key: "stitch", label: "Stitch", isNumber: true, title: "" }
 const BALANCE_COLUMN = { key: "balance", label: "Balance", isNumber: true, title: "PPO Qty − Dispatched; PPO Qty already excludes pieces moved to an alternative lot" }
 const CUTTING_DATE_COLUMNS = [
@@ -246,8 +250,12 @@ const PROCESS_TOTAL_COLUMNS = [
 	{ key: "process_delivered", label: "Total Delivered", isNumber: true, title: "Total quantity delivered to the lot's current process Work Orders" },
 	{ key: "process_received", label: "Total Received", isNumber: true, title: "Total quantity received from the lot's current process Work Orders" },
 ]
-const TA_STATUS_COLUMN = { key: "ta_status", label: "T&A Status", title: "Time and Action status: compares T&A expected delivery against the PPO Delivery Date" }
-const TA_EXPECTED_COLUMN = { key: "ta_expected_delivery", label: "T&A Resc Date", isDate: true, title: "Expected delivery (last action rescheduled date) on the Time and Action" }
+const TA_STATUS_COLUMN = {
+	key: "ta_status",
+	label: "T&A Status",
+	title: "Next pending Time and Action step, Completed when all steps are done, or T&A Not Created",
+}
+const TA_EXPECTED_COLUMN = { key: "ta_expected_delivery", label: "T&A Resc Date", isDate: true, title: "Rescheduled Date of the configured T&A action in SD YRP MRP Settings (defaults to DISPATCH)" }
 const DELIVERY_COLUMN = { key: "delivery", label: "PPO Delivery Date", isDate: true, title: "Delivery Date on the PPO" }
 const PACKED_DISPATCHED_COLUMN = {
 	key: "dispatch",
@@ -329,7 +337,6 @@ const isUnlinked = isPpoOnlyRow
 const isUnlinkedNoQty = (row) => isUnlinked(row) && row.status !== LOTS_CLOSED
 const rowKey = (row) => (isGrouped.value || !row.lot ? row.ppo : row.lot)
 const linkedLots = (row) => row.lots.filter((lot) => lot.lot)
-const ppoOnly = (row) => (row.isGroup ? row.lots[0] : row)
 const hasPurchaseOrders = (row) => isUnlinked(row) && Boolean(row.purchase_orders?.length)
 const ppoRoute = (row) => ({ name: PLANNING_ROUTES.productionOrder, params: { productionOrderId: row.ppo } })
 const lotRoute = (lotName) => ({ name: PLANNING_ROUTES.lot, params: { lotId: lotName } })
@@ -349,7 +356,6 @@ const poDetail = (order) => ({ ...order, ...(props.purchaseOrders[order.name] ||
 const dcDetail = (doc) => ({ ...doc, ...(props.deliveryChallans[doc.name] || {}) })
 const grnDetail = (doc) => ({ ...doc, ...(props.goodsReceivedNotes[doc.name] || {}) })
 const itemName = (row) => props.ppos[row.ppo]?.item_name
-const boxes = (row) => props.ppos[row.ppo]?.boxes
 const ppoPieces = (row) => (row.ppo_qty != null ? row.ppo_qty : props.ppos[row.ppo]?.pieces ?? null)
 const taStatus = (row) => row.ta_status || null
 

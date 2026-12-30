@@ -64,13 +64,13 @@ class TestAutoActualDate(TimeAndActionTestCase):
 		self.assertEqual(getdate(self.rows()["TA-TEST-CUT"].rescheduled_date), getdate("2026-11-21"))
 
 	def test_chained_auto_dates_check_reason_against_fresh_rescheduled_date(self):
-		"""YARN early moves KNIT's expected date to 05-11-2026, so KNIT on 06-11-2026 is late and gets NA."""
+		"""YARN early moves TRIMS to 03-11 and KNIT's expected date to 06-11-2026, so KNIT on 07-11-2026 is late and gets NA."""
 		changed = sync_auto_actual_dates(
-			self.lot, {"TA-TEST-YARN": "2026-11-02", "TA-TEST-KNIT": "2026-11-06"}
+			self.lot, {"TA-TEST-YARN": "2026-11-02", "TA-TEST-KNIT": "2026-11-07"}
 		)
 		self.assertEqual(changed, ["TA-TEST-YARN", "TA-TEST-KNIT"])
 		knit = self.rows()["TA-TEST-KNIT"]
-		self.assertEqual(getdate(knit.rescheduled_date), getdate("2026-11-05"))
+		self.assertEqual(getdate(knit.rescheduled_date), getdate("2026-11-06"))
 		self.assertEqual(knit.reason, "NA")
 
 	def test_on_time_date_has_no_reason(self):

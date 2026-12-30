@@ -26,15 +26,19 @@ export const LADDER_TONE = {
 	"Packing in progress": "amber", Dispatched: "green",
 }
 export const TA_STATUS_TONE = {
-	"On Time": "green",
-	Delayed: "red",
 	[TA_NOT_CREATED]: "red",
 	Completed: "green",
-	"In Progress": "blue",
 }
-const TA_STATUS_RANK = { [TA_NOT_CREATED]: 0, Delayed: 1, "In Progress": 2, Frozen: 3, Completed: 4, "On Time": 5 }
 export const SUMMED_FIELDS = ["ppo_qty", "qty", "cut", "stitch", "packed", "dispatch", "balance"]
 export const DASHBOARD_FILTERS = ["ppo", "lot", "item", "product_category", "location", "status"]
+
+/** Returns the unit label to show under Total Delivered / Total Received (formats pcs as Pcs, keeps Kg). */
+export function visibleProcessUom(uom) {
+	if (!uom) return ""
+	const text = String(uom).trim()
+	if (!text) return ""
+	return text.toLowerCase() === "pcs" ? "Pcs" : text
+}
 
 const sum = (rows, pick) => rows.reduce((total, row) => total + (Number(pick(row)) || 0), 0)
 const isOpen = (row) => row.status !== "Dispatched"
@@ -46,9 +50,10 @@ export function statusTone(status) {
 	return LADDER_TONE[status] || (status === NO_WORK_ORDER ? "neutral" : "process")
 }
 
-/** Pill tone for the PPO-only T&A Status column. */
+/** Pill tone for the T&A Status column: red when missing, green when Completed, blue for pending actions. */
 export function taStatusTone(status) {
-	return TA_STATUS_TONE[status] || "neutral"
+	if (!status) return "neutral"
+	return TA_STATUS_TONE[status] || "blue"
 }
 
 const UNLINKED_PPO_STATUSES = new Set([LOT_NOT_LINKED, LOT_NOT_LINKED_PO_CREATED])
@@ -130,9 +135,11 @@ export function dashboardTableMode(statuses = []) {
 	return "default"
 }
 
-/** `{ status, status_rank, pieces }` a lot counts under (Cut pieces, else Lot Qty): its status, plus its PO Created share while still on PO. */
+/** `{ status, status_rank, pieces }` a row counts under (Cut pieces, else Lot Qty, else PPO Qty for unlinked PPOs). */
 export function rowBuckets(row) {
-	const pieces = Number(row.cut) || Number(row.qty) || 0
+	const pieces = row.lot
+		? (Number(row.cut) || Number(row.qty) || 0)
+		: (Number(row.cut) || Number(row.qty) || Number(row.ppo_qty) || 0)
 	const own = { status: row.status, status_rank: row.status_rank, pieces }
 	const split = row.purchase_split
 	return split ? [split, { ...own, pieces: Math.max((Number(pieces) || 0) - split.pieces, 0) }] : [own]
@@ -348,23 +355,29 @@ export function groupDashboardRows(rows) {
 		const behindLots = lots.filter((row) => row.status === status)
 		const nullableFields = new Set(["ppo_qty", "balance"])
 		const sums = Object.fromEntries(
-			[...SUMMED_FIELDS, "to_alternative", "process_delivered", "process_received"].map((field) => [
+			[...SUMMED_FIELDS, "to_alternative"].map((field) => [
 				field,
 				nullableFields.has(field) && lots.every((row) => row[field] == null) ? null : sum(lots, (row) => row[field]),
 			]),
 		)
-		const uniqueUom = (field) => {
-			const uoms = [...new Set(lots.map((row) => row[field]).filter(Boolean))]
-			return uoms.length === 1 ? uoms[0] : null
+		const processTotal = (qtyField, uomField) => {
+			const uoms = [...new Set(lots.filter((row) => Number(row[qtyField]) || row[uomField]).map((row) => row[uomField]).filter(Boolean))]
+			if (uoms.length > 1) return { qty: null, uom: null }
+			return { qty: sum(lots, (row) => row[qtyField]), uom: uoms[0] || null }
 		}
-		const worstTa = lots.reduce(
-			(best, row) => ((TA_STATUS_RANK[row.ta_status] ?? 99) < (TA_STATUS_RANK[best.ta_status] ?? 99) ? row : best),
-			lots[0],
-		)
+		const deliveredTotal = processTotal("process_delivered", "process_delivered_uom")
+		const receivedTotal = processTotal("process_received", "process_received_uom")
+		const taRow = behind?.ta_status ? behind : (lots.find((row) => row.ta_status) || behind)
+		const latestDispatchDate = latestDate(lots, "ta_expected_delivery")
+		const latestDispatchRow = latestDispatchDate
+			? lots.find((row) => row.ta_expected_delivery === latestDispatchDate)
+			: null
 		return {
 			ppo, isGroup: true, lots, items, mix, status, status_rank, previous_stage: groupedPreviousStage(behind, behindLots), ...sums,
-			process_delivered_uom: uniqueUom("process_delivered_uom"),
-			process_received_uom: uniqueUom("process_received_uom"),
+			process_delivered: deliveredTotal.qty,
+			process_received: receivedTotal.qty,
+			process_delivered_uom: deliveredTotal.uom,
+			process_received_uom: receivedTotal.uom,
 			is_set: lots.some((row) => row.is_set),
 			lot: lots.map((row) => row.lot).filter(Boolean).join(", "),
 			closed_lots: lots.map((row) => row.closed_lots).filter(Boolean).join(", ") || null,
@@ -374,14 +387,14 @@ export function groupDashboardRows(rows) {
 			po_last_grn: latestDocument(lots, "po_last_grn"),
 			cutting_start_date: earliestDate(lots, "cutting_start_date"),
 			cutting_end_date: latestDate(lots, "cutting_end_date"),
-			delivery: worstTa?.delivery || lots[0]?.delivery || null,
-			ta_name: worstTa?.ta_name || null,
-			ta_status: worstTa?.ta_status || null,
-			ta_last_action: worstTa?.ta_last_action || null,
-			ta_last_rescheduled_date: worstTa?.ta_last_rescheduled_date || null,
-			ta_last_actual_date: worstTa?.ta_last_actual_date || null,
-			ta_expected_delivery: worstTa?.ta_expected_delivery || null,
-			ta_expected_action: worstTa?.ta_expected_action || null,
+			delivery: behind?.delivery || lots[0]?.delivery || null,
+			ta_name: taRow?.ta_name || null,
+			ta_status: taRow?.ta_status || null,
+			ta_last_action: taRow?.ta_last_action || null,
+			ta_last_rescheduled_date: taRow?.ta_last_rescheduled_date || null,
+			ta_last_actual_date: taRow?.ta_last_actual_date || null,
+			ta_expected_delivery: latestDispatchDate,
+			ta_expected_action: latestDispatchRow?.ta_expected_action || null,
 			lotCount: lots.filter((row) => row.lot).length,
 			item: items.length === 1 ? items[0] : `${items.length} items`,
 			product_category: categories.length > 1 ? `${categories.length} categories` : categories[0] || null,
@@ -395,6 +408,13 @@ export function groupDashboardRows(rows) {
 
 const dateSortValue = (value) => value || ""
 
+function taStatusSortValue(status) {
+	if (status === TA_NOT_CREATED) return "0"
+	if (status === "Completed") return "2"
+	if (!status) return "3"
+	return `1:${status}`
+}
+
 const SORT_VALUES = {
 	ppo: (row) => row.ppo,
 	lot: (row) => row.lotCount ?? row.lot,
@@ -402,7 +422,7 @@ const SORT_VALUES = {
 	product_category: (row) => row.product_category,
 	status: (row) => displayRank(row.status, row.status_rank),
 	previous_stage: (row) => row.previous_stage || "",
-	ppo_qty: (row, ppos = {}) => (isPpoOnlyRow(row) && row.ppo_qty == null ? ppos[row.ppo]?.pieces ?? ppos[row.ppo]?.boxes ?? row.ppo_qty : row.ppo_qty),
+	ppo_qty: (row, ppos = {}) => (isPpoOnlyRow(row) && row.ppo_qty == null ? ppos[row.ppo]?.pieces ?? null : row.ppo_qty),
 	qty: (row) => row.qty,
 	cut: (row) => row.cut,
 	stitch: (row) => row.stitch,
@@ -417,7 +437,7 @@ const SORT_VALUES = {
 	last_dc: (row) => docSortKey(row.last_dc),
 	last_grn: (row) => docSortKey(row.last_grn),
 	po_last_grn: (row) => docSortKey(row.po_last_grn),
-	ta_status: (row) => TA_STATUS_RANK[row.ta_status] ?? 99,
+	ta_status: (row) => taStatusSortValue(row.ta_status),
 	ta_expected_delivery: (row) => dateSortValue(row.ta_expected_delivery),
 	ta_last_action: (row) => row.ta_last_action || "",
 	ta_last_rescheduled_date: (row) => dateSortValue(row.ta_last_rescheduled_date),
@@ -459,7 +479,7 @@ export function dashboardCsv(rows, grouped, ppos = {}, viewMode = false, options
 			index + 1, row.ppo,
 			...(hideLot ? [] : [row.lot || row.closed_lots || purchaseOrderNames(row)]),
 			row.item, row.product_category || "", row.status,
-			row.ppo_qty ?? ppos[row.ppo]?.pieces ?? ppos[row.ppo]?.boxes ?? "", ...dateValues(row), row.ta_status || "",
+			row.ppo_qty ?? ppos[row.ppo]?.pieces ?? "", ...dateValues(row), row.ta_status || "",
 		])
 		return csvText([header, ...lines])
 	}
@@ -498,7 +518,7 @@ export function dashboardCsv(rows, grouped, ppos = {}, viewMode = false, options
 			index + 1, row.ppo, row.lot || row.closed_lots || purchaseOrderNames(row), row.item, row.product_category || "", row.status,
 			...(showPreviousStage ? [row.previous_stage || ""] : []),
 			row.ppo_qty ?? "", row.qty, ...dateValues(row),
-			...(showProcessTotals ? [row.process_delivered || 0, row.process_received || 0] : []),
+			...(showProcessTotals ? [row.process_delivered === null ? "" : (row.process_delivered || 0), row.process_received === null ? "" : (row.process_received || 0)] : []),
 			...(hasCut ? [row.cut] : []),
 			...(hasStitch ? [row.stitch] : []),
 			...(hasPacked ? [row.packed, row.dispatch, row.to_alternative || 0] : []),
@@ -524,7 +544,7 @@ export function dashboardCsv(rows, grouped, ppos = {}, viewMode = false, options
 		index + 1, row.ppo, row.lot || row.closed_lots || purchaseOrderNames(row), row.item, row.product_category || "", row.status,
 		...(showPreviousStage ? [row.previous_stage || ""] : []),
 		row.ppo_qty ?? "", row.qty, ...dateValues(row),
-		...(showProcessTotals ? [row.process_delivered || 0, row.process_received || 0] : []),
+		...(showProcessTotals ? [row.process_delivered === null ? "" : (row.process_delivered || 0), row.process_received === null ? "" : (row.process_received || 0)] : []),
 		row.cut, row.stitch, row.packed, row.dispatch, row.to_alternative || 0,
 		...(showBalance ? [row.balance ?? ""] : []),
 		row.ta_status || "",

@@ -63,6 +63,7 @@ class TestLotNotLinked(TestCase):
 			for name in ("PPO-1", "PPO-2", "PPO-3", "PPO-4")
 		]
 		with (
+			patch.object(production_orders, "get_dashboard_ta_resc_date_action", return_value="DISPATCH"),
 			patch.object(dashboard.frappe, "get_list", return_value=orders),
 			patch.object(dashboard, "get_lots", return_value=[LOT]),
 			patch.object(dashboard, "get_linked_lots", return_value=LINKED),
@@ -271,6 +272,7 @@ class TestPpoTimeAndActionSummary(TestCase):
 			(f"{TA_PREFIX}TA-3", "YRP Production Order", f"{TA_PREFIX}PPO-NO-DONE", 0, "In Progress", "2027-02-10"),
 			(f"{TA_PREFIX}TA-4", "YRP Production Order", f"{TA_PREFIX}PPO-CANCELLED", 2, "In Progress", "2027-02-01"),
 			(f"{TA_PREFIX}TA-5", "YRP Production Order", f"{TA_PREFIX}PPO-CLOSED", 0, "Completed", "2027-01-15"),
+			(f"{TA_PREFIX}TA-6", "YRP Production Order", f"{TA_PREFIX}PPO-SKIPPED", 0, "In Progress", "2027-02-25"),
 		]
 		for name, against, against_id, docstatus, status, end_date in tas:
 			frappe.db.sql(
@@ -287,6 +289,9 @@ class TestPpoTimeAndActionSummary(TestCase):
 			(f"{TA_PREFIX}D-5", f"{TA_PREFIX}TA-2", 2, "DISPATCH", "2027-02-20", None),
 			(f"{TA_PREFIX}D-6", f"{TA_PREFIX}TA-3", 1, "FABRIC PO RELESING", "2026-12-22", None),
 			(f"{TA_PREFIX}D-7", f"{TA_PREFIX}TA-5", 1, "DISPATCH", "2027-01-15", "2027-01-14"),
+			(f"{TA_PREFIX}D-8", f"{TA_PREFIX}TA-6", 1, "ACT-1", "2026-12-05", None),
+			(f"{TA_PREFIX}D-9", f"{TA_PREFIX}TA-6", 2, "ACT-2", "2026-12-10", "2026-12-11"),
+			(f"{TA_PREFIX}D-10", f"{TA_PREFIX}TA-6", 3, "ACT-3", "2026-12-15", None),
 		]
 		for name, parent, idx, action, rescheduled, actual in details:
 			frappe.db.sql(
@@ -299,17 +304,19 @@ class TestPpoTimeAndActionSummary(TestCase):
 	def tearDown(self):
 		frappe.db.rollback()
 
-	def test_summaries_pick_last_completed_action_and_skip_cancelled(self):
-		summaries = production_orders.get_ppo_time_and_action_summaries(
-			[
-				f"{TA_PREFIX}PPO-ONTIME",
-				f"{TA_PREFIX}PPO-DELAYED",
-				f"{TA_PREFIX}PPO-NO-DONE",
-				f"{TA_PREFIX}PPO-CANCELLED",
-				f"{TA_PREFIX}PPO-NONE",
-				f"{TA_PREFIX}PPO-CLOSED",
-			]
-		)
+	def test_summaries_pick_last_completed_and_first_pending_action_and_skip_cancelled(self):
+		with patch.object(production_orders, "get_dashboard_ta_resc_date_action", return_value="DISPATCH"):
+			summaries = production_orders.get_ppo_time_and_action_summaries(
+				[
+					f"{TA_PREFIX}PPO-ONTIME",
+					f"{TA_PREFIX}PPO-DELAYED",
+					f"{TA_PREFIX}PPO-NO-DONE",
+					f"{TA_PREFIX}PPO-CANCELLED",
+					f"{TA_PREFIX}PPO-NONE",
+					f"{TA_PREFIX}PPO-CLOSED",
+					f"{TA_PREFIX}PPO-SKIPPED",
+				]
+			)
 		self.assertEqual(
 			summaries[f"{TA_PREFIX}PPO-ONTIME"],
 			{
@@ -317,47 +324,138 @@ class TestPpoTimeAndActionSummary(TestCase):
 				"status": "In Progress",
 				"expected_delivery": "2027-02-02",
 				"expected_action": "DISPATCH",
+				"next_action": "DISPATCH",
 				"last_action": "FILE RECEIPT",
 				"last_rescheduled_date": "2026-12-15",
 				"last_actual_date": "2026-12-16",
 			},
 		)
+		# act1 undated -> next_action is act1
+		self.assertEqual(summaries[f"{TA_PREFIX}PPO-NO-DONE"]["next_action"], "FABRIC PO RELESING")
 		self.assertEqual(summaries[f"{TA_PREFIX}PPO-NO-DONE"]["last_action"], None)
 		self.assertEqual(summaries[f"{TA_PREFIX}PPO-NO-DONE"]["last_rescheduled_date"], None)
-		self.assertEqual(summaries[f"{TA_PREFIX}PPO-NO-DONE"]["expected_delivery"], "2027-02-10")
-		self.assertEqual(summaries[f"{TA_PREFIX}PPO-NO-DONE"]["expected_action"], "FABRIC PO RELESING")
+		# TA-3 has only FABRIC PO RELESING (no DISPATCH row), so T&A Resc Date must not show a non-dispatch date.
+		self.assertIsNone(summaries[f"{TA_PREFIX}PPO-NO-DONE"]["expected_delivery"])
+		self.assertIsNone(summaries[f"{TA_PREFIX}PPO-NO-DONE"]["expected_action"])
 		self.assertNotIn(f"{TA_PREFIX}PPO-CANCELLED", summaries)
 		self.assertNotIn(f"{TA_PREFIX}PPO-NONE", summaries)
+		# All actions dated -> next_action is None; expected_delivery uses rescheduled_date (not actual_date)
+		self.assertIsNone(summaries[f"{TA_PREFIX}PPO-CLOSED"]["next_action"])
 		self.assertEqual(summaries[f"{TA_PREFIX}PPO-CLOSED"]["last_action"], "DISPATCH")
+		self.assertEqual(summaries[f"{TA_PREFIX}PPO-CLOSED"]["expected_delivery"], "2027-01-15")
+		# act1 skipped (undated) while act2 is dated -> next_action is still act1 (first undated in sequence)
+		self.assertEqual(summaries[f"{TA_PREFIX}PPO-SKIPPED"]["next_action"], "ACT-1")
+		self.assertEqual(summaries[f"{TA_PREFIX}PPO-SKIPPED"]["last_action"], "ACT-2")
+
+	def test_configured_ta_resc_date_action_defaults_to_dispatch_and_uses_selected_action_rescheduled_date(self):
+		# Blank setting falls back to DISPATCH
+		with patch.object(production_orders.frappe.db, "get_single_value", return_value=""):
+			self.assertEqual(production_orders.get_dashboard_ta_resc_date_action(), "DISPATCH")
+			default_summaries = production_orders.get_ppo_time_and_action_summaries(
+				[f"{TA_PREFIX}PPO-ONTIME", f"{TA_PREFIX}PPO-CLOSED", f"{TA_PREFIX}PPO-NO-DONE"]
+			)
+		self.assertEqual(default_summaries[f"{TA_PREFIX}PPO-ONTIME"]["expected_delivery"], "2027-02-02")
+		# Uses rescheduled_date ("2027-01-15"), NOT actual_date ("2027-01-14")
+		self.assertEqual(default_summaries[f"{TA_PREFIX}PPO-CLOSED"]["expected_delivery"], "2027-01-15")
+		self.assertIsNone(default_summaries[f"{TA_PREFIX}PPO-NO-DONE"]["expected_delivery"])
+
+		# Custom action selected in SD YRP MRP Settings (e.g. FILE RECEIPT): returns its rescheduled_date
+		# even when actual_date differs, and None when the T&A does not contain that action.
+		with patch.object(production_orders.frappe.db, "get_single_value", return_value="FILE RECEIPT"):
+			self.assertEqual(production_orders.get_dashboard_ta_resc_date_action(), "FILE RECEIPT")
+			custom_summaries = production_orders.get_ppo_time_and_action_summaries(
+				[f"{TA_PREFIX}PPO-ONTIME", f"{TA_PREFIX}PPO-DELAYED", f"{TA_PREFIX}PPO-NO-DONE"]
+			)
+		self.assertEqual(custom_summaries[f"{TA_PREFIX}PPO-ONTIME"]["expected_delivery"], "2026-12-15")
+		self.assertEqual(custom_summaries[f"{TA_PREFIX}PPO-ONTIME"]["expected_action"], "FILE RECEIPT")
+		self.assertIsNone(custom_summaries[f"{TA_PREFIX}PPO-DELAYED"]["expected_delivery"])
+		self.assertIsNone(custom_summaries[f"{TA_PREFIX}PPO-DELAYED"]["expected_action"])
+		self.assertIsNone(custom_summaries[f"{TA_PREFIX}PPO-NO-DONE"]["expected_delivery"])
+
+		# Falls back to detail `date` only when `rescheduled_date` is null (never `actual_date`)
+		frappe.db.sql(
+			"""insert into `tabSD YRP Time and Action Detail`
+			(name, parent, parenttype, parentfield, idx, action, date, rescheduled_date, actual_date)
+			values (%s, %s, 'SD YRP Time and Action', 'details', 4, 'SEWING', '2027-01-10', NULL, '2027-01-12')""",
+			(f"{TA_PREFIX}D-SEW", f"{TA_PREFIX}TA-1"),
+		)
+		with patch.object(production_orders.frappe.db, "get_single_value", return_value="SEWING"):
+			sew_summaries = production_orders.get_ppo_time_and_action_summaries([f"{TA_PREFIX}PPO-ONTIME"])
+		self.assertEqual(sew_summaries[f"{TA_PREFIX}PPO-ONTIME"]["expected_delivery"], "2027-01-10")
+		self.assertEqual(sew_summaries[f"{TA_PREFIX}PPO-ONTIME"]["expected_action"], "SEWING")
+
+	def test_mrp_settings_validates_ta_rescheduled_date_action(self):
+		from essdee_yrp.essdee_yrp.doctype.sd_yrp_mrp_settings import sd_yrp_mrp_settings
+
+		doc = frappe.new_doc("SD YRP MRP Settings")
+		doc.ta_rescheduled_date_action = "__NON_EXISTENT_TA_ACTION__"
+		with (
+			patch.object(sd_yrp_mrp_settings, "validate_sewing_input_orders"),
+			patch.object(sd_yrp_mrp_settings, "validate_supplier_preferences"),
+			patch.object(sd_yrp_mrp_settings.frappe.db, "exists", return_value=None),
+		):
+			with self.assertRaises(frappe.ValidationError):
+				doc.validate()
+
+		doc.ta_rescheduled_date_action = "  CUTTING  "
+		with (
+			patch.object(sd_yrp_mrp_settings, "validate_sewing_input_orders"),
+			patch.object(sd_yrp_mrp_settings, "validate_supplier_preferences"),
+			patch.object(sd_yrp_mrp_settings.frappe.db, "exists", return_value="CUTTING") as exists,
+		):
+			doc.validate()
+		exists.assert_called_once_with("SD YRP Action", "CUTTING")
+		self.assertEqual(doc.ta_rescheduled_date_action, "CUTTING")
+
+		# Blank is allowed (falls back to DISPATCH at runtime)
+		doc.ta_rescheduled_date_action = "   "
+		with (
+			patch.object(sd_yrp_mrp_settings, "validate_sewing_input_orders"),
+			patch.object(sd_yrp_mrp_settings, "validate_supplier_preferences"),
+			patch.object(sd_yrp_mrp_settings.frappe.db, "exists") as exists,
+		):
+			doc.validate()
+		exists.assert_not_called()
+		self.assertEqual(doc.ta_rescheduled_date_action, "")
+
+		# Whitelisted options helper returns sorted SD YRP Action names
+		with (
+			patch.object(sd_yrp_mrp_settings.frappe, "has_permission", return_value=True),
+			patch.object(sd_yrp_mrp_settings.frappe, "get_all", return_value=["CUTTING", "DISPATCH", "SEWING"]) as get_all,
+		):
+			self.assertEqual(sd_yrp_mrp_settings.get_ta_action_options(), ["CUTTING", "DISPATCH", "SEWING"])
+		get_all.assert_called_once_with("SD YRP Action", pluck="name", order_by="name asc", limit_page_length=0)
 
 	def test_empty_input_makes_no_query(self):
 		with patch("frappe.db.sql") as sql:
 			self.assertEqual(production_orders.get_ppo_time_and_action_summaries([]), {})
 		sql.assert_not_called()
 
-	def test_ta_status_compares_expected_delivery_with_ppo_delivery(self):
+	def test_ta_status_returns_first_pending_action_completed_or_not_created(self):
 		self.assertEqual(dashboard.get_ta_status(None, "2027-02-15"), "T&A Not Created")
 		self.assertEqual(
-			dashboard.get_ta_status({"expected_delivery": "2027-02-02", "status": "In Progress"}, "2027-02-15"),
-			"On Time",
+			dashboard.get_ta_status({"next_action": "ACT-1", "status": "In Progress"}, "2027-02-15"),
+			"ACT-1",
 		)
 		self.assertEqual(
-			dashboard.get_ta_status({"expected_delivery": "2027-02-15", "status": "In Progress"}, "2027-02-15"),
-			"On Time",
+			dashboard.get_ta_status({"next_action": "ACT-3", "status": "In Progress"}, "2027-02-15"),
+			"ACT-3",
 		)
 		self.assertEqual(
-			dashboard.get_ta_status({"expected_delivery": "2027-02-20", "status": "In Progress"}, "2027-02-15"),
-			"Delayed",
+			dashboard.get_ta_status({"next_action": None, "status": "Completed"}, "2027-02-15"),
+			"Completed",
 		)
 		self.assertEqual(
-			dashboard.get_ta_status({"expected_delivery": None, "status": "In Progress"}, "2027-02-15"),
-			"In Progress",
+			dashboard.get_ta_status({"next_action": None, "status": "In Progress"}, "2027-02-15"),
+			"Completed",
 		)
 
 	def test_dashboard_data_attaches_ta_fields_to_all_three_ppo_only_statuses(self):
 		ppo_names = [
 			f"{TA_PREFIX}PPO-ONTIME",
 			f"{TA_PREFIX}PPO-DELAYED",
+			f"{TA_PREFIX}PPO-NO-DONE",
+			f"{TA_PREFIX}PPO-SKIPPED",
 			f"{TA_PREFIX}PPO-NONE",
 			f"{TA_PREFIX}PPO-CLOSED",
 		]
@@ -369,6 +467,7 @@ class TestPpoTimeAndActionSummary(TestCase):
 		linked = {f"{TA_PREFIX}PPO-CLOSED": {"L-CLOSED": "Closed"}}
 		purchase_orders = {f"{TA_PREFIX}PPO-DELAYED": [{"name": "PO-1", "status": "To Receive"}]}
 		with (
+			patch.object(production_orders, "get_dashboard_ta_resc_date_action", return_value="DISPATCH"),
 			patch.object(dashboard.frappe, "get_list", return_value=orders),
 			patch.object(dashboard, "get_lots", return_value=[]),
 			patch.object(dashboard, "get_linked_lots", return_value=linked),
@@ -382,7 +481,7 @@ class TestPpoTimeAndActionSummary(TestCase):
 			rows = {row["ppo"]: row for row in dashboard.get_dashboard_data()["lots"]}
 		ontime = rows[f"{TA_PREFIX}PPO-ONTIME"]
 		self.assertEqual(ontime["status"], ladder.LOT_NOT_LINKED)
-		self.assertEqual(ontime["ta_status"], "On Time")
+		self.assertEqual(ontime["ta_status"], "DISPATCH")
 		self.assertEqual(ontime["ta_last_action"], "FILE RECEIPT")
 		self.assertEqual(ontime["ta_last_rescheduled_date"], "2026-12-15")
 		self.assertEqual(ontime["ta_last_actual_date"], "2026-12-16")
@@ -391,10 +490,16 @@ class TestPpoTimeAndActionSummary(TestCase):
 
 		delayed = rows[f"{TA_PREFIX}PPO-DELAYED"]
 		self.assertEqual(delayed["status"], ladder.LOT_NOT_LINKED_PO_CREATED)
-		self.assertEqual(delayed["ta_status"], "Delayed")
+		self.assertEqual(delayed["ta_status"], "DISPATCH")
 		self.assertEqual(delayed["ta_last_action"], "FABRIC PO RELESING")
 		self.assertEqual(delayed["ta_last_rescheduled_date"], "2026-12-07")
 		self.assertEqual(delayed["ta_expected_action"], "DISPATCH")
+
+		no_done = rows[f"{TA_PREFIX}PPO-NO-DONE"]
+		self.assertEqual(no_done["ta_status"], "FABRIC PO RELESING")
+
+		skipped = rows[f"{TA_PREFIX}PPO-SKIPPED"]
+		self.assertEqual(skipped["ta_status"], "ACT-1")
 
 		none_row = rows[f"{TA_PREFIX}PPO-NONE"]
 		self.assertEqual(none_row["ta_status"], "T&A Not Created")
@@ -404,7 +509,7 @@ class TestPpoTimeAndActionSummary(TestCase):
 
 		closed_row = rows[f"{TA_PREFIX}PPO-CLOSED"]
 		self.assertEqual(closed_row["status"], ladder.LOTS_CLOSED)
-		self.assertEqual(closed_row["ta_status"], "On Time")
+		self.assertEqual(closed_row["ta_status"], "Completed")
 		self.assertEqual(closed_row["ta_last_action"], "DISPATCH")
 		self.assertEqual(closed_row["ta_last_rescheduled_date"], "2027-01-15")
 		self.assertEqual(closed_row["ta_expected_action"], "DISPATCH")
@@ -527,10 +632,29 @@ class TestLatestLotDocuments(TestCase):
 			values (%s, %s, 'SD YRP Time and Action', 'details', 1, 'KNITTING', '2026-12-10', '2026-12-11')""",
 			(f"{TA_PREFIX}TA-LOTA-D1", f"{TA_PREFIX}TA-LOTA"),
 		)
-		summaries = production_orders.get_time_and_action_summaries(production_orders.LOT, [lot_a])
+		with patch.object(production_orders, "get_dashboard_ta_resc_date_action", return_value="DISPATCH"):
+			summaries = production_orders.get_time_and_action_summaries(production_orders.LOT, [lot_a])
 		self.assertEqual(summaries[lot_a]["last_action"], "KNITTING")
+		self.assertIsNone(summaries[lot_a]["next_action"])
+		self.assertEqual(dashboard.get_ta_status(summaries[lot_a], "2027-02-15"), "Completed")
 		self.assertEqual(summaries[lot_a]["last_rescheduled_date"], "2026-12-10")
-		self.assertEqual(summaries[lot_a]["expected_delivery"], "2027-02-10")
+		# Without a DISPATCH row, expected_delivery must stay None (never a non-dispatch date).
+		self.assertIsNone(summaries[lot_a]["expected_delivery"])
+
+		# Adding two DISPATCH rows picks the latest dispatch date and sets next_action to the first undated row.
+		frappe.db.sql(
+			"""insert into `tabSD YRP Time and Action Detail`
+			(name, parent, parenttype, parentfield, idx, action, rescheduled_date, actual_date)
+			values (%s, %s, 'SD YRP Time and Action', 'details', 2, 'DISPATCH', '2027-02-05', NULL),
+			       (%s, %s, 'SD YRP Time and Action', 'details', 3, 'DISPATCH', '2027-02-18', NULL)""",
+			(f"{TA_PREFIX}TA-LOTA-D2", f"{TA_PREFIX}TA-LOTA", f"{TA_PREFIX}TA-LOTA-D3", f"{TA_PREFIX}TA-LOTA"),
+		)
+		with patch.object(production_orders, "get_dashboard_ta_resc_date_action", return_value="DISPATCH"):
+			summaries_with_dispatch = production_orders.get_time_and_action_summaries(production_orders.LOT, [lot_a])
+		self.assertEqual(summaries_with_dispatch[lot_a]["expected_delivery"], "2027-02-18")
+		self.assertEqual(summaries_with_dispatch[lot_a]["expected_action"], "DISPATCH")
+		self.assertEqual(summaries_with_dispatch[lot_a]["next_action"], "DISPATCH")
+		self.assertEqual(dashboard.get_ta_status(summaries_with_dispatch[lot_a], "2027-02-15"), "DISPATCH")
 
 	def test_dc_and_grn_details_return_supplier_reference_and_items(self):
 		dc_name, grn_name = f"{TA_PREFIX}DC-NEW", f"{TA_PREFIX}GRN-NEW"
@@ -933,6 +1057,7 @@ class TestLatestLotDocuments(TestCase):
 			"purchase_orders": [],
 		}
 		with (
+			patch.object(production_orders, "get_dashboard_ta_resc_date_action", return_value="DISPATCH"),
 			patch.object(dashboard.frappe, "get_list", return_value=orders),
 			patch.object(dashboard, "get_lots", return_value=lots),
 			patch.object(dashboard, "get_linked_lots", return_value={}),
