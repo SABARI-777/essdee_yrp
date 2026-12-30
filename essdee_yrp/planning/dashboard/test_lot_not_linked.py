@@ -1,9 +1,11 @@
+from datetime import date
 from unittest import TestCase
 from unittest.mock import MagicMock, patch
 
 import frappe
 
 from essdee_yrp.planning.dashboard import dashboard, ladder, production_orders
+from essdee_yrp.time_and_action.holidays import HolidayCalendar
 
 TA_PREFIX = "_TEST-PDLNL-"
 
@@ -433,7 +435,10 @@ class TestPpoTimeAndActionSummary(TestCase):
 		}
 		linked = {f"{TA_PREFIX}PPO-CLOSED": {"L-CLOSED": "Closed"}}
 		purchase_orders = {f"{TA_PREFIX}PPO-DELAYED": [{"name": "PO-1", "status": "To Receive"}]}
+		holidays = HolidayCalendar(frozenset({date(2026, 12, 27)}), date(2026, 1, 1), date(2027, 12, 31))
 		with (
+			patch.object(production_orders, "today", return_value="2026-12-28"),
+			patch.object(production_orders, "get_company_holidays", return_value=holidays),
 			patch.object(production_orders, "get_dashboard_ta_resc_date_action", return_value="DISPATCH"),
 			patch.object(dashboard.frappe, "get_list", return_value=orders),
 			patch.object(dashboard, "get_lots", return_value=[]),
@@ -449,6 +454,9 @@ class TestPpoTimeAndActionSummary(TestCase):
 		ontime = rows[f"{TA_PREFIX}PPO-ONTIME"]
 		self.assertEqual(ontime["status"], ladder.LOT_NOT_LINKED)
 		self.assertEqual(ontime["ta_status"], "DISPATCH")
+		self.assertEqual(ontime["ta_delay_days"], 0)
+		self.assertEqual(rows[f"{TA_PREFIX}PPO-NO-DONE"]["ta_delay_days"], 5)
+		self.assertIsNone(rows[f"{TA_PREFIX}PPO-NONE"]["ta_delay_days"])
 		self.assertEqual(ontime["ta_last_action"], "FILE RECEIPT")
 		self.assertEqual(ontime["ta_last_rescheduled_date"], "2026-12-15")
 		self.assertEqual(ontime["ta_last_actual_date"], "2026-12-16")
