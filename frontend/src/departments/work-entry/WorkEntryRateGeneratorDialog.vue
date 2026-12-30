@@ -65,21 +65,25 @@
 			</section>
 
 			<!-- QUICK FILL BAR -->
-			<section v-if="fetched && totalRowCount > 0" class="we-gen-fill-bar">
+			<section class="we-gen-fill-bar">
 				<div class="we-gen-fill-group">
 					<div class="we-gen-field we-gen-field--item">
 						<label for="we-gen-fill-item">Item</label>
-						<Select
+						<LinkField
 							input-id="we-gen-fill-item"
-							v-model="fillItem"
-							:options="fillItemOptions"
-							option-label="label"
-							option-value="value"
-							filter
-							placeholder="Select item"
-							fluid
+							:model-value="fillItem"
+							:reset-version="fillItemResetVersion"
+							doctype="Item"
+							:search-handler="searchFillItems"
+							:show-open-button="false"
+							:allow-create="false"
+							:show-validation-message="false"
 							:disabled="applying"
+							placeholder="Search item…"
+							show-clear
 							@update:model-value="onFillItemChange"
+							@select="(opt) => onFillItemChange(opt?.name || '')"
+							@clear="() => onFillItemChange('')"
 						/>
 					</div>
 
@@ -300,8 +304,11 @@
 			<div class="we-gen-footer">
 				<span class="we-gen-footer__summary">
 					<template v-if="pendingUpdates.count > 0">
-						<strong>{{ pendingUpdates.rows }}</strong> {{ pendingUpdates.rows === 1 ? "row" : "rows" }}
-						· <strong>{{ pendingUpdates.count }}</strong> item {{ pendingUpdates.count === 1 ? "rate" : "rates" }} ready to update
+						<template v-if="pendingUpdates.rows > 0">
+							<strong>{{ pendingUpdates.rows }}</strong> {{ pendingUpdates.rows === 1 ? "row" : "rows" }}
+							·
+						</template>
+						<strong>{{ pendingUpdates.count }}</strong> item {{ pendingUpdates.count === 1 ? "rate" : "rates" }} ready to update
 					</template>
 					<template v-else-if="fetched">
 						Enter rates or use Fill to update submitted records
@@ -331,7 +338,8 @@ import Select from "primevue/select"
 import { computed, ref, watch } from "vue"
 
 import DateField from "../../components/common/DateField.vue"
-import { applyGeneratedRates, fetchWorkEntryRateRows } from "./workEntryApi.js"
+import LinkField from "../../components/common/LinkField.vue"
+import { applyGeneratedRates, fetchWorkEntryRateRows, getRateMap, searchLocalLink } from "./workEntryApi.js"
 import {
 	CUTTING_UOM_OPTIONS,
 	MANUAL_OPERATIONS,
@@ -391,6 +399,9 @@ const withoutRows = ref([])
 const withRows = ref([])
 const fetchedItems = ref([])
 const fetchedOperations = ref([])
+const rateMap = ref({})
+const manualRateUpdates = ref([])
+const fillItemResetVersion = ref(0)
 
 const openWithout = ref(true)
 const openWith = ref(false)
@@ -403,19 +414,50 @@ const fillRate = ref("")
 const totalRowCount = computed(() => withoutRows.value.length + withRows.value.length)
 const canFetch = computed(() => Boolean(fromDate.value && toDate.value && fromDate.value <= toDate.value))
 
-const fillItemOptions = computed(() => {
+async function searchFillItems(query = "") {
+	const q = String(query || "").trim().toLowerCase()
 	const withoutSet = new Set(withoutRows.value.map((r) => r.item).filter(Boolean))
-	const sorted = [...fetchedItems.value].sort((a, b) => {
+	const results = []
+	const seen = new Set()
+
+	const sortedFetched = [...fetchedItems.value].sort((a, b) => {
 		const aUnrated = withoutSet.has(a.item) ? 0 : 1
 		const bUnrated = withoutSet.has(b.item) ? 0 : 1
 		if (aUnrated !== bUnrated) return aUnrated - bUnrated
 		return String(a.item_name || a.item || "").localeCompare(String(b.item_name || b.item || ""))
 	})
-	return sorted.map((entry) => ({
-		label: entry.item_name && entry.item_name !== entry.item ? `${entry.item_name} (${entry.item})` : entry.item,
-		value: entry.item,
-	}))
-})
+	for (const entry of sortedFetched) {
+		const code = String(entry?.item || "").trim()
+		if (!code || seen.has(code)) continue
+		const name = String(entry?.item_name || code).trim()
+		if (q && !code.toLowerCase().includes(q) && !name.toLowerCase().includes(q)) continue
+		seen.add(code)
+		results.push({
+			name: code,
+			label: name && name !== code ? `${name} (${code})` : code,
+			description: withoutSet.has(code) ? "Without item rate" : "With item rate",
+		})
+	}
+
+	try {
+		const hits = await searchLocalLink("Item", query, 25)
+		for (const hit of hits || []) {
+			const code = String(hit?.name || "").trim()
+			if (!code || seen.has(code)) continue
+			seen.add(code)
+			const label = hit?.label && hit.label !== code ? `${hit.label} (${code})` : code
+			results.push({
+				name: code,
+				label,
+				description: hit?.description || "",
+			})
+		}
+	} catch {
+		// Fall back to fetched work-entry items if Item search fails.
+	}
+
+	return results
+}
 
 const fillOperationOptions = computed(() => {
 	if (isCuttingScope.value) return ["Cutting"]
@@ -449,6 +491,10 @@ function defaultUomForItemOp(item, op) {
 
 function findExistingRateFor(item, op, uom) {
 	if (!item || !op || !uom) return null
+	const matchedStaged = manualRateUpdates.value.find(
+		(u) => u.item === item && u.operation === op && u.uom === uom && toNumber(u.rate) > 0,
+	)
+	if (matchedStaged) return round2(toNumber(matchedStaged.rate))
 	const matchedWith = withRows.value.find(
 		(r) => r.item === item && r.operation === op && (r.draftUom || r.uom || "Pcs") === uom && toNumber(r.rate) > 0,
 	)
@@ -457,6 +503,10 @@ function findExistingRateFor(item, op, uom) {
 		(r) => r.item === item && r.operation === op && (r.draftUom || r.uom || "Pcs") === uom && toNumber(r.approved_rate) > 0,
 	)
 	if (matchedApproved) return round2(toNumber(matchedApproved.approved_rate))
+	const mapRec = rateMap.value?.[`${item}||${op}||${uom}`]
+	if (mapRec && mapRec.status === "Approved" && toNumber(mapRec.rate) > 0) {
+		return round2(toNumber(mapRec.rate))
+	}
 	return null
 }
 
@@ -614,10 +664,12 @@ function syncFillUom() {
 }
 
 function onFillItemChange(val) {
+	const nextItem = String(val || "").trim()
+	fillItem.value = nextItem
 	if (!isCuttingScope.value) {
-		const unratedMatch = withoutRows.value.find((r) => r.item === val && r.operation)
-		const ratedMatch = withRows.value.find((r) => r.item === val && r.operation)
-		const meta = fetchedItems.value.find((i) => i.item === val)
+		const unratedMatch = withoutRows.value.find((r) => r.item === nextItem && r.operation)
+		const ratedMatch = withRows.value.find((r) => r.item === nextItem && r.operation)
+		const meta = fetchedItems.value.find((i) => i.item === nextItem)
 		fillOperation.value = unratedMatch?.operation || ratedMatch?.operation || meta?.operations?.[0] || fillOperationOptions.value[0] || ""
 	} else {
 		fillOperation.value = "Cutting"
@@ -648,7 +700,18 @@ function applyQuickFill() {
 	}
 
 	if (!matches.length) {
-		errorMessage.value = `No fetched rows found for ${targetItem} · ${targetOp} (${targetUom}).`
+		const nextManual = manualRateUpdates.value.filter(
+			(u) => !(u.item === targetItem && u.operation === targetOp && u.uom === targetUom),
+		)
+		nextManual.push({
+			item: targetItem,
+			operation: targetOp,
+			uom: targetUom,
+			rate: targetRate,
+		})
+		manualRateUpdates.value = nextManual
+		errorMessage.value = ""
+		successMessage.value = `Staged ₹${targetRate.toFixed(2)} for ${targetItem} · ${targetOp} (${targetUom}). Click Update Rates to save.`
 		return
 	}
 
@@ -658,6 +721,9 @@ function applyQuickFill() {
 		row.appliedRate = targetRate
 		row.dirty = true
 	}
+	manualRateUpdates.value = manualRateUpdates.value.filter(
+		(u) => !(u.item === targetItem && u.operation === targetOp && u.uom === targetUom),
+	)
 	errorMessage.value = ""
 	successMessage.value = `Filled ₹${targetRate.toFixed(2)} for ${targetItem} · ${targetOp} (${targetUom}) on ${matches.length} ${matches.length === 1 ? "row" : "rows"}. Click Update Rates to save.`
 	if (matches.some((r) => withRows.value.includes(r))) {
@@ -693,6 +759,20 @@ const pendingUpdates = computed(() => {
 			})
 		}
 	}
+	for (const upd of manualRateUpdates.value) {
+		const rate = round2(toNumber(upd.rate))
+		if (!upd.item || !upd.operation || !upd.uom || rate <= 0) continue
+		const key = `${upd.item}||${upd.operation}||${upd.uom}`
+		if (!byKey.has(key)) {
+			byKey.set(key, {
+				item: upd.item,
+				operation: upd.operation,
+				uom: upd.uom,
+				rate,
+				detail_names: [],
+			})
+		}
+	}
 	return {
 		list: [...byKey.values()],
 		count: byKey.size,
@@ -701,22 +781,35 @@ const pendingUpdates = computed(() => {
 	}
 })
 
+async function loadRateMap() {
+	try {
+		const res = await getRateMap(props.departmentScope)
+		rateMap.value = res?.by_key || res?.map || {}
+	} catch {
+		rateMap.value = {}
+	}
+}
+
 async function fetchRows() {
 	if (!canFetch.value || fetching.value) return
 	fetching.value = true
 	errorMessage.value = ""
 	successMessage.value = ""
 	try {
-		const res = await fetchWorkEntryRateRows({
-			fromDate: fromDate.value,
-			toDate: toDate.value,
-			location: resolvedLocation(),
-			departmentScope: props.departmentScope,
-		})
+		const [res] = await Promise.all([
+			fetchWorkEntryRateRows({
+				fromDate: fromDate.value,
+				toDate: toDate.value,
+				location: resolvedLocation(),
+				departmentScope: props.departmentScope,
+			}),
+			loadRateMap(),
+		])
 		withoutRows.value = Array.isArray(res?.without_rate) ? res.without_rate.map(hydrateRow) : []
 		withRows.value = Array.isArray(res?.with_rate) ? res.with_rate.map(hydrateRow) : []
 		fetchedItems.value = Array.isArray(res?.items) ? res.items : []
 		fetchedOperations.value = Array.isArray(res?.operations) ? res.operations : []
+		manualRateUpdates.value = []
 		fetched.value = true
 		openWithout.value = withoutRows.value.length > 0 || withRows.value.length === 0
 		openWith.value = withoutRows.value.length === 0 && withRows.value.length > 0
@@ -725,12 +818,14 @@ async function fetchRows() {
 			fillItem.value = defaultRow.item || ""
 			fillOperation.value = isCuttingScope.value ? "Cutting" : (defaultRow.operation || fillOperationOptions.value[0] || "")
 			fillUom.value = defaultRow.uom || defaultUomForItemOp(fillItem.value, fillOperation.value)
+			fillItemResetVersion.value += 1
 			syncFillRate()
 		} else {
 			fillItem.value = ""
-			fillOperation.value = isCuttingScope.value ? "Cutting" : ""
+			fillOperation.value = isCuttingScope.value ? "Cutting" : (fillOperationOptions.value[0] || "")
 			fillUom.value = "Pcs"
 			fillRate.value = ""
+			fillItemResetVersion.value += 1
 		}
 	} catch (err) {
 		errorMessage.value = err?.message || "Unable to fetch work entries."
@@ -760,7 +855,13 @@ async function submitUpdates() {
 		const expiredCount = res?.expired_rates?.length || 0
 		const entryCount = res?.updated_entries || 0
 		emit("applied", res)
-		await fetchRows()
+		manualRateUpdates.value = []
+		if (fetched.value) {
+			await fetchRows()
+		} else {
+			await loadRateMap()
+			syncFillRate()
+		}
 		const parts = []
 		if (rateCount > 0) parts.push(`${rateCount} ${rateCount === 1 ? "rate" : "rates"} saved`)
 		if (expiredCount > 0) parts.push(`${expiredCount} old ${expiredCount === 1 ? "rate" : "rates"} expired`)
@@ -784,10 +885,13 @@ watch(
 		if (open) {
 			errorMessage.value = ""
 			successMessage.value = ""
-			fillOperation.value = isCuttingScope.value ? "Cutting" : ""
+			manualRateUpdates.value = []
+			fillOperation.value = isCuttingScope.value ? "Cutting" : (fillOperationOptions.value[0] || "")
 			if (isCuttingScope.value) location.value = ALL_CUTTING_LOCATIONS
 			if (!fromDate.value) fromDate.value = daysAgoIso(7)
 			if (!toDate.value) toDate.value = todayIso()
+			fillItemResetVersion.value += 1
+			loadRateMap()
 		}
 	},
 )
